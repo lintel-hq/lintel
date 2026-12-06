@@ -22,8 +22,9 @@
 // transaction, so nothing is written (no charge, link, line, audit or replay).
 //
 // The insert (savepoint) stores report_id = the first sent code, verified_by =
-// the caller, verified_at = now() and evidenceRefs as given (D7: evidence
-// storage, SR-29, is not built). Migration 009 posts the final damage line
+// the caller, verified_at = now() and scoped evidenceRefs validated under the
+// inspection's property (SR-29; nonexistent or foreign-property evidenceRefs
+// answer 404 NOT_FOUND with zero writes). Migration 009 posts the final damage line
 // (damage:<inspectionId>) and migration 017 links report_id at position 1; the
 // route links the other codes at positions 2..n. uq_verified_charge_inspection_tenancy
 // is the arbiter of last resort for a concurrent second post (409, D10); a
@@ -40,7 +41,7 @@ import { staffPropertyPredicate } from '../core/scope.ts';
 import { pathCode } from '../rent/common.ts';
 import { money } from '../rent/space-ref.ts';
 import { TENANCY_SPACE } from '../rent/tenancy-routes.ts';
-import { guardProblem, pgRule, pgState } from './care-common.ts';
+import { guardProblem, pgRule, pgState, resolveEvidenceRefs } from './care-common.ts';
 
 interface PostVerifiedCharge { tenancyCode: string; amountCentavos: number; currency: 'PHP'; evidenceRefs: string[]; reportCodes: string[] }
 
@@ -66,6 +67,12 @@ export function mountVerifiedChargeRoutes(app: Hono<Env>, deps: Deps): void {
     const repeated = body.reportCodes.find((code, i) => body.reportCodes.indexOf(code) !== i);
     if (repeated !== undefined) throw problems.invalidInput('A report code is sent more than once.', [{ path: 'reportCodes', message: `${repeated} is sent more than once` }]);
     const actor = c.get('actor');
+    // wire-rules.md: re-check current inspection and evidence scope before replay (FR-008, FR-024, SR-29).
+    const preScope = await deps.database.db.execute<{ property_id: string }>(sql`
+      SELECT p.property_id::text AS property_id
+      FROM inspection i JOIN tenancy t ON t.tenancy_id = i.tenancy_id ${TENANCY_SPACE}
+      WHERE i.inspection_code = ${inspectionCode} AND ${staffPropertyPredicate(actor, sql`p.property_id`)}`);
+    if (!preScope.rows[0]) throw problems.notFound();
     const out = await runIdempotent(deps.database, {
       actor, method: c.req.method, path: c.req.path, key: c.get('idempotencyKey'), body,
       execute: async tx => {
@@ -81,6 +88,7 @@ export function mountVerifiedChargeRoutes(app: Hono<Env>, deps: Deps): void {
         if (body.tenancyCode !== insp.tenancy_code) {
           throw problems.invalidInput('The tenancyCode is not the tenancy of the inspection.', [{ path: 'tenancyCode', message: 'Not the tenancy of the inspection' }]);
         }
+        await resolveEvidenceRefs(tx, actor, insp.property_id, body.evidenceRefs);
         const charged = await tx.execute(sql`SELECT 1 FROM verified_charge WHERE inspection_id = ${insp.inspection_id}`);
         if (charged.rows.length) throw duplicateCharge();
 

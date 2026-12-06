@@ -2,11 +2,13 @@
 // SR-10, SR-12, FR-008 scope, FR-010/012/018 attachments, FR-024 replay,
 // NFR-SEC-006 no-store headers).
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schemas } from '../../contracts/zod/index.ts';
+import { createApp } from '../core/app.ts';
+import { ConfigError, loadConfig } from '../core/config.ts';
 import { MAX_JSON_BYTES } from '../core/http.ts';
 import { resolveSafeEvidenceFile } from '../care/evidence-routes.ts';
 import {
@@ -289,7 +291,7 @@ describe('BE-A3 scoped private evidence storage (SR-29)', () => {
     expect(await count(h.fixtures, `SELECT count(*) AS n FROM audit_log WHERE action = 'EVIDENCE_CREATE'`)).toBe(beforeAudit);
   });
 
-  it('TC-FR-018-APP-31 serves synthetic PNG fallback for DB-seeded evidence refs when EVIDENCE_ROOT is unconfigured while preserving strict scope', async () => {
+  it('TC-FR-018-APP-31 restricts synthetic PNG fallback strictly to legitimate DB-seeded fixtures and never substitutes synthetic content for missing real uploaded files', async () => {
     const seededRef = `EV-${randomUUID()}`;
     await q(`INSERT INTO damage_report(report_code,unit_id,room_id,bed_space_id,tenancy_id,asset_id,issue_category_id,description,reported_by,attachment_refs)
       SELECT 'RPT-EV-SEEDED',u.unit_id,r.room_id,b.bed_space_id,t.tenancy_id,pa.asset_id,ic.issue_category_id,
@@ -316,8 +318,193 @@ describe('BE-A3 scoped private evidence storage (SR-29)', () => {
       expect((await get(fallbackHarness, `/v1/evidence/${seededRef}`, { Cookie: fTen1.cookie })).status).toBe(200);
       await expectProblem(await get(fallbackHarness, `/v1/evidence/${seededRef}`, { Cookie: fLandlordB.cookie }), 404, 'NOT_FOUND');
       await expectProblem(await get(fallbackHarness, `/v1/evidence/EV-${randomUUID()}`, { Cookie: fAdmin.cookie }), 404, 'NOT_FOUND');
+
+      // Real uploaded file in fallback mode (recorded in audit_log EVIDENCE_CREATE): if its file disappears, it must 404 and NEVER return synthetic PNG.
+      const upReal = await post(fallbackHarness, '/v1/evidence', {
+        propertyCode: 'PROP-EV-A', mediaType: 'image/jpeg', contentBase64: JPEG_BYTES.toString('base64'),
+      }, idem(fTen1));
+      expect(upReal.status).toBe(201);
+      const realRef = ((await upReal.json()) as { resultId: string }).resultId;
+      expect((await post(fallbackHarness, '/v1/damage-reports', {
+        reportCode: 'RPT-EV-REAL-MISSING', unitCode: 'U-EV-A1', roomCode: 'R-EV-A1-1', spaceCode: 'R-EV-A1-1-B1',
+        issueCategoryCode: 'CAT-EV-GEN', description: 'Report with real upload whose blob is deleted', attachmentRefs: [realRef],
+      }, idem(fTen1))).status).toBe(201);
+
+      const [propA] = await q<{ property_id: string }>(`SELECT property_id::text AS property_id FROM property WHERE property_code='PROP-EV-A'`);
+      const fallbackFile = resolveSafeEvidenceFile(join(tmpdir(), 'lintel-evidence-fallback'), propA.property_id, realRef);
+      rmSync(fallbackFile, { force: true });
+
+      await expectProblem(await get(fallbackHarness, `/v1/evidence/${realRef}`, { Cookie: fAdmin.cookie }), 404, 'NOT_FOUND');
+      await expectProblem(await get(fallbackHarness, `/v1/evidence/${realRef}`, { Cookie: fTen1.cookie }), 404, 'NOT_FOUND');
     } finally {
       await fallbackHarness.close();
+    }
+
+    // In production mode, even DB-seeded refs never synthesize placeholder images.
+    const prodDir = mkdtempSync(join(tmpdir(), 'lintel-ev-prod-'));
+    const prodHarness = harness({ config: testConfig({ production: true, appOrigin: 'https://lintel.example', evidenceRoot: prodDir }) });
+    try {
+      const pAdmin = await post(prodHarness, '/v1/auth/login', {
+        email: (await createUser(prodHarness.fixtures, 'admin')).email,
+        password: 'correct horse battery staple',
+      }, { Origin: 'https://lintel.example' });
+      const cookie = (pAdmin.headers.get('Set-Cookie') ?? '').split(';')[0];
+      await expectProblem(await get(prodHarness, `/v1/evidence/${seededRef}`, { Cookie: cookie }), 404, 'NOT_FOUND');
+    } finally {
+      await prodHarness.close();
+      rmSync(prodDir, { recursive: true, force: true });
+    }
+  });
+
+  it('TC-FR-018-APP-32 validates scoped evidenceRefs on verified-charge writes (rejecting nonexistent and foreign-property refs) and preserves final billing and tenant retrieval', async () => {
+    await q(`INSERT INTO property_asset(asset_code,unit_id,room_id,bed_space_id,asset_type,description,created_at)
+      SELECT 'ASSET-EV-BED2',r.unit_id,r.room_id,b.bed_space_id,'bed','Synthetic bed 2',now()-interval '30 days'
+      FROM bed_space b JOIN room r USING(room_id) WHERE b.space_code='R-EV-A1-1-B2'`);
+    await q(`INSERT INTO billing_cycle(cycle_code,property_id,period_start,period_end,billing_date,due_date)
+      SELECT 'CYC-EV-2026-10',property_id,current_date-20,current_date+5,current_date,current_date+10 FROM property WHERE property_code='PROP-EV-A'`);
+
+    // Complete move-in baseline for TEN-T-EV-2 on ASSET-EV-BED2.
+    await q(`INSERT INTO condition_record(condition_code,asset_id,inspection_id,tenancy_id,condition_state,recorded_by)
+      SELECT 'COND-EV-2-IN',pa.asset_id,i.inspection_id,t.tenancy_id,'good',$1
+      FROM property_asset pa, tenancy t JOIN inspection i ON i.tenancy_id=t.tenancy_id AND i.kind='move_in'
+      WHERE pa.asset_code='ASSET-EV-BED2' AND t.tenancy_code='TEN-T-EV-2'`, [landlordAUser.id]);
+    await q(`UPDATE inspection SET status='performed',performed_at=now(),performed_by=$1 WHERE inspection_code='INSP-IN-TEN-T-EV-2'`, [landlordAUser.id]);
+
+    const moveOutDate = (await q<{ d: string }>(`SELECT (current_date - 1)::text AS d`))[0].d;
+    expect((await post(h, '/v1/tenancies/TEN-T-EV-2/close', {
+      moveOut: moveOutDate, billingCycleCode: 'CYC-EV-2026-10',
+    }, idem(landlordA))).status).toBe(200);
+
+    expect((await post(h, '/v1/condition-records', {
+      conditionCode: 'COND-EV-2-OUT', assetCode: 'ASSET-EV-BED2',
+      inspectionCode: 'INSP-OUT-TEN-T-EV-2', tenancyCode: 'TEN-T-EV-2', conditionState: 'damaged',
+    }, idem(landlordA))).status).toBe(201);
+    expect((await post(h, '/v1/inspections/INSP-OUT-TEN-T-EV-2/complete', {
+      conditionCodes: ['COND-EV-2-OUT'],
+    }, idem(landlordA))).status).toBe(200);
+
+    expect((await post(h, '/v1/damage-reports', {
+      reportCode: 'RPT-EV-VC-2', unitCode: 'U-EV-A1', roomCode: 'R-EV-A1-1', spaceCode: 'R-EV-A1-1-B2',
+      tenancyCode: 'TEN-T-EV-2', assetCode: 'ASSET-EV-BED2', issueCategoryCode: 'CAT-EV-GEN', description: 'Broken bed frame at move-out',
+    }, idem(landlordA))).status).toBe(201);
+    expect((await post(h, '/v1/damage-reports/RPT-EV-VC-2/verify', {
+      classification: 'tenant_caused', tenancyCode: 'TEN-T-EV-2',
+      inspectionCode: 'INSP-OUT-TEN-T-EV-2', baselineConditionCode: 'COND-EV-2-IN',
+    }, idem(landlordA))).status).toBe(200);
+
+    // Upload one valid photo on PROP-EV-A and one foreign photo on PROP-EV-B.
+    const upA = await post(h, '/v1/evidence', {
+      propertyCode: 'PROP-EV-A', mediaType: 'image/jpeg', contentBase64: JPEG_BYTES.toString('base64'),
+    }, idem(landlordA));
+    const chargeRefA = ((await upA.json()) as { resultId: string }).resultId;
+    const upB = await post(h, '/v1/evidence', {
+      propertyCode: 'PROP-EV-B', mediaType: 'image/png', contentBase64: PNG_BYTES.toString('base64'),
+    }, idem(admin));
+    const foreignRefB = ((await upB.json()) as { resultId: string }).resultId;
+
+    // Nonexistent and foreign-property evidenceRefs are rejected with 404 and zero verified_charge rows.
+    await expectProblem(await post(h, '/v1/inspections/INSP-OUT-TEN-T-EV-2/verified-charge', {
+      tenancyCode: 'TEN-T-EV-2', amountCentavos: 120000, currency: 'PHP',
+      evidenceRefs: [`EV-${randomUUID()}`], reportCodes: ['RPT-EV-VC-2'],
+    }, idem(admin)), 404, 'NOT_FOUND');
+    await expectProblem(await post(h, '/v1/inspections/INSP-OUT-TEN-T-EV-2/verified-charge', {
+      tenancyCode: 'TEN-T-EV-2', amountCentavos: 120000, currency: 'PHP',
+      evidenceRefs: [foreignRefB], reportCodes: ['RPT-EV-VC-2'],
+    }, idem(admin)), 404, 'NOT_FOUND');
+    expect(await count(h.fixtures, `SELECT count(*) AS n FROM verified_charge WHERE tenancy_id=(SELECT tenancy_id FROM tenancy WHERE tenancy_code='TEN-T-EV-2')`)).toBe(0);
+
+    // Valid PROP-EV-A evidenceRef succeeds, posts the final damage line, and unlocks tenant2 retrieval of chargeRefA.
+    const okCharge = await post(h, '/v1/inspections/INSP-OUT-TEN-T-EV-2/verified-charge', {
+      tenancyCode: 'TEN-T-EV-2', amountCentavos: 120000, currency: 'PHP',
+      evidenceRefs: [chargeRefA], reportCodes: ['RPT-EV-VC-2'],
+    }, idem(landlordA));
+    expect(okCharge.status).toBe(201);
+
+    const stmtRes = await get(h, '/v1/statements/FINAL-CYC-EV-2026-10-TEN-T-EV-2', { Cookie: tenant2.cookie });
+    expect(stmtRes.status).toBe(200);
+    const stmt = await stmtRes.json() as { items: Array<{ kind: string; amountCentavos: number; evidenceRefs?: string[] }> };
+    expect(stmt.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'damage', amountCentavos: 120000, evidenceRefs: [chargeRefA] }),
+    ]));
+
+    expect((await get(h, `/v1/evidence/${chargeRefA}`, { Cookie: tenant2.cookie })).status).toBe(200);
+    await expectProblem(await get(h, `/v1/evidence/${chargeRefA}`, { Cookie: tenant1.cookie }), 404, 'NOT_FOUND');
+  });
+
+  it('TC-NFR-SEC-006-APP-10 forbids EVIDENCE_ROOT overlap or symlink into APP_WEB_ROOT, requires EVIDENCE_ROOT in production, and persists blobs across app recreation', async () => {
+    const tmpSandbox = mkdtempSync(join(tmpdir(), 'lintel-ev-cfg-'));
+    try {
+      const fakeWeb = join(tmpSandbox, 'web-dist');
+      const nestedEv = join(fakeWeb, 'private-evidence');
+      const parentEv = tmpSandbox;
+      const linkDir = join(tmpSandbox, 'symlink-into-web');
+      mkdirSync(fakeWeb, { recursive: true });
+      writeFileSync(join(fakeWeb, 'index.html'), '<!doctype html><html><body><div id="root"></div></body></html>');
+      let symlinkCreated = false;
+      try {
+        symlinkSync(fakeWeb, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+        symlinkCreated = true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'EPERM' || process.platform !== 'win32') throw err;
+      }
+
+      const baseEnv = {
+        DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/x',
+        SESSION_SECRET: 'ab'.repeat(32),
+        IP_HASH_SALT: 'salt',
+        APP_ORIGIN: ORIGIN,
+        APP_WEB_ROOT: fakeWeb,
+      };
+
+      // Equal, nested inside APP_WEB_ROOT, parent of APP_WEB_ROOT, and symlink/junction into APP_WEB_ROOT all throw ConfigError.
+      expect(() => loadConfig({ ...baseEnv, EVIDENCE_ROOT: fakeWeb })).toThrow(ConfigError);
+      expect(() => loadConfig({ ...baseEnv, EVIDENCE_ROOT: nestedEv })).toThrow(/APP_WEB_ROOT/);
+      expect(() => loadConfig({ ...baseEnv, EVIDENCE_ROOT: parentEv })).toThrow(/APP_WEB_ROOT/);
+      if (symlinkCreated) {
+        expect(() => loadConfig({ ...baseEnv, EVIDENCE_ROOT: join(linkDir, 'blobs') })).toThrow(/APP_WEB_ROOT/);
+      }
+
+      // Production requires explicit EVIDENCE_ROOT and refuses temporary fallback.
+      expect(() => loadConfig({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        APP_ORIGIN: 'https://lintel.example',
+      })).toThrow(/Production EVIDENCE_ROOT is required/);
+      expect(() => createApp({
+        config: testConfig({ production: true, appOrigin: 'https://lintel.example', evidenceRoot: null }),
+        database: h.database,
+      })).toThrow(/Production EVIDENCE_ROOT is required/);
+
+      // Persistence across application recreation on the same private directory.
+      const persistentDir = join(tmpSandbox, 'persistent-evidence');
+      const app1 = harness({ config: testConfig({ evidenceRoot: persistentDir }) });
+      let persistedRef = '';
+      try {
+        const s1 = await login(app1, landlordAUser.email);
+        const up = await post(app1, '/v1/evidence', {
+          propertyCode: 'PROP-EV-A', mediaType: 'image/webp', contentBase64: WEBP_BYTES.toString('base64'),
+        }, idem(s1));
+        expect(up.status).toBe(201);
+        persistedRef = ((await up.json()) as { resultId: string }).resultId;
+      } finally {
+        await app1.close();
+      }
+
+      const app2 = harness({ config: testConfig({ evidenceRoot: persistentDir }) });
+      try {
+        const s2 = await login(app2, landlordAUser.email);
+        const fetched = await get(app2, `/v1/evidence/${persistedRef}`, { Cookie: s2.cookie });
+        expect(fetched.status).toBe(200);
+        expect(await fetched.json()).toEqual({
+          evidenceRef: persistedRef,
+          mediaType: 'image/webp',
+          contentBase64: WEBP_BYTES.toString('base64'),
+        });
+      } finally {
+        await app2.close();
+      }
+    } finally {
+      rmSync(tmpSandbox, { recursive: true, force: true });
     }
   });
 });

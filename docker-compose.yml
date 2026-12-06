@@ -84,8 +84,11 @@ services:
       # Empty by default: the entrypoint then generates per-run demo values.
       SESSION_SECRET: ${LINTEL_SESSION_SECRET:-}
       IP_HASH_SALT: ${LINTEL_IP_HASH_SALT:-}
+      EVIDENCE_ROOT: /var/lib/lintel/evidence
     ports:
       - "127.0.0.1:${LINTEL_PORT:-3000}:3000"
+    volumes:
+      - lintel-evidence:/var/lib/lintel/evidence
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -93,3 +96,4 @@ services:
 
 volumes:
   lintel-pg:
+  lintel-evidence:
