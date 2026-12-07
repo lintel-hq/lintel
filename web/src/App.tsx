@@ -119,6 +119,7 @@ export const appRoutes: RouteObject[] = [
         children: [
           { index: true, element: <Home /> },
           { path: 'account', element: page(<AccountPage />) },
+          { path: 'damage-reports', element: page(<DamageReportsPage />) },
           {
             element: <RequireRole roles={STAFF} />,
             children: [
@@ -134,7 +135,6 @@ export const appRoutes: RouteObject[] = [
               { path: 'stays/:tenancyCode/deposit', element: page(<DepositPage />) },
               { path: 'inspections', element: page(<InspectionsPage />) },
               { path: 'inspections/:inspectionCode', element: page(<InspectionDetailPage />) },
-              { path: 'damage-reports', element: page(<DamageReportsPage />) },
               { path: 'damage-reports/:reportCode', element: page(<DamageReportDetailPage />) },
               { path: 'maintenance', element: page(<MaintenanceTasksPage />) },
               { path: 'maintenance/schedules', element: page(<MaintenanceSchedulesPage />) },
@@ -146,7 +146,6 @@ export const appRoutes: RouteObject[] = [
               { path: 'statements', element: page(<StatementsPage />) },
               { path: 'statements/:billNumber', element: page(<StatementDetailPage />) },
               { path: 'payments', element: page(<TenantPaymentsPage />) },
-              { path: 'damage-reports', element: page(<DamageReportsPage />) },
             ],
           },
           { path: '*', element: <NotFoundPage /> },
