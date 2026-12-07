@@ -15,6 +15,8 @@ const BillsPage = lazy(() => import('./pages/Bills').then(m => ({ default: m.Bil
 const DashboardPage = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.DashboardPage })));
 const StayDetailPage = lazy(() => import('./pages/Stays').then(m => ({ default: m.StayDetailPage })));
 const StaysPage = lazy(() => import('./pages/Stays').then(m => ({ default: m.StaysPage })));
+const DamageReportDetailPage = lazy(() => import('./pages/DamageReportDetail').then(m => ({ default: m.DamageReportDetailPage })));
+const DamageReportsPage = lazy(() => import('./pages/DamageReports').then(m => ({ default: m.DamageReportsPage })));
 const DepositPage = lazy(() => import('./pages/Deposit').then(m => ({ default: m.DepositPage })));
 const InspectionDetailPage = lazy(() => import('./pages/InspectionDetail').then(m => ({ default: m.InspectionDetailPage })));
 const InspectionsPage = lazy(() => import('./pages/Inspections').then(m => ({ default: m.InspectionsPage })));
@@ -132,6 +134,8 @@ export const appRoutes: RouteObject[] = [
               { path: 'stays/:tenancyCode/deposit', element: page(<DepositPage />) },
               { path: 'inspections', element: page(<InspectionsPage />) },
               { path: 'inspections/:inspectionCode', element: page(<InspectionDetailPage />) },
+              { path: 'damage-reports', element: page(<DamageReportsPage />) },
+              { path: 'damage-reports/:reportCode', element: page(<DamageReportDetailPage />) },
               { path: 'maintenance', element: page(<MaintenanceTasksPage />) },
               { path: 'maintenance/schedules', element: page(<MaintenanceSchedulesPage />) },
             ],
@@ -142,6 +146,7 @@ export const appRoutes: RouteObject[] = [
               { path: 'statements', element: page(<StatementsPage />) },
               { path: 'statements/:billNumber', element: page(<StatementDetailPage />) },
               { path: 'payments', element: page(<TenantPaymentsPage />) },
+              { path: 'damage-reports', element: page(<DamageReportsPage />) },
             ],
           },
           { path: '*', element: <NotFoundPage /> },

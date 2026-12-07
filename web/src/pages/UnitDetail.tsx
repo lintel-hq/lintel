@@ -1,16 +1,18 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type { ApiProblem } from '../api/client';
 import { useOccupancy, useProperty, useUnit } from '../api/queries';
 import { Availability } from '../components/Availability';
 import { CapacityMeter } from '../components/CapacityMeter';
-import { Badge, EmptyState, Loading, Panel, ProblemNotice, Table, Td, Th } from '../components/ui';
+import { RestrictionDialog, type SpaceCareSelection } from '../components/RestrictionDialogs';
+import { Badge, Button, EmptyState, Loading, Panel, ProblemNotice, Table, Td, Th } from '../components/ui';
 import { plural } from '../lib/format';
 import { PageHeader } from '../shell/PageHeader';
 
 const KIND = { studio: 'Studio', bedroom: 'Bedroom' } as const;
 
 export function UnitDetailPage() {
+  const [care, setCare] = useState<SpaceCareSelection | null>(null);
   const { unitCode = '' } = useParams();
   const unit = useUnit(unitCode);
   const occupancy = useOccupancy(unitCode);
@@ -59,6 +61,7 @@ export function UnitDetailPage() {
                 <Th numeric className="w-[96px]">Capacity</Th>
                 <Th className="pl-24">Taken</Th>
                 <Th>Availability</Th>
+                <Th>Actions</Th>
               </tr>
             </thead>
             <tbody>
@@ -86,6 +89,7 @@ export function UnitDetailPage() {
                         )}
                       </Td>
                       <Td>{restricted ? <Badge>Restricted</Badge> : null}</Td>
+                      <Td><Button size="sm" aria-label={`${restricted ? 'Clear restriction for' : 'Restrict'} ${r.roomLabel}`} onClick={() => setCare({space:{kind:'room',roomCode:r.roomCode},roomCode:r.roomCode,label:r.roomLabel,kind:restricted?'clear':'restrict'})}>{restricted?'Clear restriction':'Restrict'}</Button></Td>
                     </tr>
                     {r.bedSpaces.map(b => (
                       <tr key={b.spaceCode}>
@@ -97,7 +101,9 @@ export function UnitDetailPage() {
                         <Td />
                         <Td>
                           <Availability value={b.availability} />
+                          {restricted && b.restrictionState === 'clear' ? <p className="text-xs text-ink-2">Room restricted</p> : null}
                         </Td>
+                        <Td><Button size="sm" aria-label={`${b.restrictionState==='restricted'?'Clear restriction for':'Restrict'} ${b.spaceLabel}`} onClick={() => setCare({space:{kind:'bed',spaceCode:b.spaceCode},roomCode:r.roomCode,label:b.spaceLabel,kind:b.restrictionState==='restricted'?'clear':'restrict'})}>{b.restrictionState==='restricted'?'Clear restriction':'Restrict'}</Button></Td>
                       </tr>
                     ))}
                   </Fragment>
@@ -110,6 +116,7 @@ export function UnitDetailPage() {
       <p className="mt-12 max-w-[72ch] text-sm text-ink-2">
         Taken counts current stays on the room or one of its beds. A stay on the whole unit is counted in the unit total only.
       </p>
+      {care ? <RestrictionDialog selection={care} unitCode={u.unitCode} close={()=>setCare(null)} /> : null}
     </>
   );
 }

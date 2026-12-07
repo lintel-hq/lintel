@@ -28,6 +28,10 @@ Hiding an action is not authorization. Server SQL scopes every request/secondary
 | Maintenance tasks (`/maintenance`, Complete) | any property | granted properties | not shown; the route answers "Not available" |
 | Maintenance schedules (`/maintenance/schedules`, New schedule, Edit, Generate task) | any property | granted properties | not shown; the route answers "Not available" |
 
+| Damage reports (`/damage-reports`) | scoped staff history | granted properties | own report history and filing only |
+| Damage report detail (`/damage-reports/:reportCode`) | verify, transition, record repair | granted properties | not available |
+| Room/bed restriction and clearance (`/units/:unitCode`) | canonical actions | granted properties | not available |
+
 The dashboard figures, deposit entries, receipts, the statement names, the statement address and space and the unused credit come from the scoped reads (a tenant's GET /v1/statements returns only its own bills, so it never reads another tenant's name; its GET /v1/payments returns only the payments of its own bills, and another bill or reference is the same 404); an ungranted code is the server's 404 and the page says nothing is in the caller's properties. The print views render outside the app shell but behind the same session and role guard.
 
 Sources: [security matrix](../03-architecture/security-privacy.md); [PRD](../01-requirements/prd.md); [page map](page-map.md).
