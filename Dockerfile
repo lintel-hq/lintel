@@ -42,8 +42,10 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
     APP_HOST=0.0.0.0 \
     APP_PORT=3000 \
-    APP_WEB_ROOT=/srv/lintel/web/dist
+    APP_WEB_ROOT=/srv/lintel/web/dist \
+    EVIDENCE_ROOT=/var/lib/lintel/evidence
 WORKDIR /srv/lintel/app
+RUN install -d -m 0700 -o node -g node /var/lib/lintel/evidence
 COPY --from=app --chown=root:root /src/contracts /srv/lintel/contracts
 COPY --from=app --chown=root:root /src/db /srv/lintel/db
 COPY --from=app --chown=root:root /src/app /srv/lintel/app

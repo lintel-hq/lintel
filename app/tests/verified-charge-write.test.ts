@@ -23,7 +23,9 @@ let landlord: Session; // PROP-VCW-A only
 let tenant: Session;
 
 const q = (text: string, params: unknown[] = []) => rows(h.fixtures, text, params);
-const EV = 'EV-00000000-0000-4000-8000-0000000000c1';
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+let evA = '';
+let evB = '';
 
 async function asset(code: string, spaceCode: string): Promise<void> {
   await q(`INSERT INTO property_asset(asset_code,unit_id,room_id,bed_space_id,asset_type,description)
@@ -113,12 +115,18 @@ beforeAll(async () => {
   await report('REP-VCW-7A', 'TEN-VCW-7');
   await stay('TEN-VCW-B', 'U-VCW-B-R1-B1', 'CYC-VCW-B');
   await report('REP-VCW-BA', 'TEN-VCW-B');
+  const upA = await post(h, '/v1/evidence', { propertyCode: 'PROP-VCW-A', mediaType: 'image/png', contentBase64: PNG_B64 }, authed(landlord, { 'Idempotency-Key': randomUUID() }));
+  if (upA.status !== 201) throw new Error(`evidence setup A failed: ${upA.status}`);
+  evA = ((await upA.json()) as { resultId: string }).resultId;
+  const upB = await post(h, '/v1/evidence', { propertyCode: 'PROP-VCW-B', mediaType: 'image/png', contentBase64: PNG_B64 }, authed(admin, { 'Idempotency-Key': randomUUID() }));
+  if (upB.status !== 201) throw new Error(`evidence setup B failed: ${upB.status}`);
+  evB = ((await upB.json()) as { resultId: string }).resultId;
 });
 afterAll(async () => { await h.close(); });
 beforeEach(() => { h.ip = nextIp(); });
 
 const path = (inspection: string) => `/v1/inspections/${inspection}/verified-charge`;
-const body = (tenancyCode: string, reportCodes: string[], amountCentavos = 150000) => ({ tenancyCode, amountCentavos, currency: 'PHP', evidenceRefs: [EV], reportCodes });
+const body = (tenancyCode: string, reportCodes: string[], amountCentavos = 150000, evidenceRefs: string[] = [evA]) => ({ tenancyCode, amountCentavos, currency: 'PHP', evidenceRefs, reportCodes });
 const send = (s: Session, inspection: string, b: unknown, key = randomUUID()) => post(h, path(inspection), b, authed(s, { 'Idempotency-Key': key }));
 
 /** Every table the write touches; a refusal leaves all of them unchanged. */
@@ -144,13 +152,13 @@ describe('FR-018/FR-021 verified-charge write (ADR0023)', () => {
     const result = await res.json();
     expect(schemas.MutationResult.safeParse(result).success).toBe(true);
     expect(result).toEqual({ resultId: 'INSP-OUT-TEN-VCW-1', resource: 'verified-charge', code: 'CREATED' });
-    // The read lists every linked report in the sent order; evidence refs are stored as given (SR-29 not built).
+    // The read lists every linked report in the sent order; scoped evidenceRefs are validated under SR-29.
     const read = await get(h, path('INSP-OUT-TEN-VCW-1'), { Cookie: landlord.cookie });
     const charge = await read.json() as Record<string, unknown>;
     expect(schemas.VerifiedCharge.safeParse(charge).success).toBe(true);
     expect(charge).toMatchObject({ inspectionCode: 'INSP-OUT-TEN-VCW-1', tenancyCode: 'TEN-VCW-1', reportCodes: ['REP-VCW-1B', 'REP-VCW-1A'],
       amountCentavos: 150000, currency: 'PHP', classificationSnapshot: 'tenant_caused', verifiedBy: (landlord.body.user as { id: string }).id,
-      evidenceRefs: [EV], state: 'billed', billNumber: 'FINAL-CYC-VCW-A-TEN-VCW-1' });
+      evidenceRefs: [evA], state: 'billed', billNumber: 'FINAL-CYC-VCW-A-TEN-VCW-1' });
     // One damage line on the final bill, key damage:<inspectionId> (FR-021); report_id keeps the first sent code.
     const lines = await q(`SELECT bi.item_key = 'damage:'||i.inspection_id AS canonical, bi.amount::text, bl.bill_number, d.report_code
       FROM verified_charge vc JOIN inspection i USING(inspection_id) JOIN bill_item bi ON bi.verified_charge_id=vc.verified_charge_id
@@ -172,9 +180,11 @@ describe('FR-018/FR-021 verified-charge write (ADR0023)', () => {
     const before = await footprint();
     const p = await refused(await send(admin, 'INSP-OUT-TEN-VCW-1', body('TEN-VCW-1', ['REP-VCW-1A'], 99)), 409, 'DUPLICATE_RESOURCE', before);
     expect(p.details).toEqual([{ path: 'inspectionCode', message: 'Already exists' }]);
-    // Out of scope is answered first, with no hint that a charge exists there.
-    expect((await send(admin, 'INSP-OUT-TEN-VCW-B', body('TEN-VCW-B', ['REP-VCW-BA']))).status).toBe(201);
-    const hidden = await refused(await send(landlord, 'INSP-OUT-TEN-VCW-B', body('TEN-VCW-B', ['REP-VCW-BA'])), 404, 'NOT_FOUND', await footprint());
+    // Out of scope is answered first, with no hint that a charge exists there; nonexistent or foreign-property evidenceRefs answer 404.
+    await refused(await send(admin, 'INSP-OUT-TEN-VCW-7', body('TEN-VCW-7', ['REP-VCW-7A'], 150000, [`EV-${randomUUID()}`])), 404, 'NOT_FOUND', before);
+    await refused(await send(admin, 'INSP-OUT-TEN-VCW-7', body('TEN-VCW-7', ['REP-VCW-7A'], 150000, [evB])), 404, 'NOT_FOUND', before);
+    expect((await send(admin, 'INSP-OUT-TEN-VCW-B', body('TEN-VCW-B', ['REP-VCW-BA'], 150000, [evB]))).status).toBe(201);
+    const hidden = await refused(await send(landlord, 'INSP-OUT-TEN-VCW-B', body('TEN-VCW-B', ['REP-VCW-BA'], 150000, [evB])), 404, 'NOT_FOUND', await footprint());
     expect(hidden.details).toBeUndefined();
   });
 

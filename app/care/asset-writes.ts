@@ -24,7 +24,7 @@ import { problems } from '../core/problem.ts';
 import { staffPropertyPredicate } from '../core/scope.ts';
 import { pathCode } from '../rent/common.ts';
 import { TENANCY_SPACE } from '../rent/tenancy-routes.ts';
-import { disagree, guardProblem, legAppliesToTenancy, pgRule, pgState, requireNoEvidence, scopedAsset, scopedSpace, scopedTenancy, type TenancyRef } from './care-common.ts';
+import { disagree, guardProblem, legAppliesToTenancy, pgRule, pgState, resolveEvidenceRefs, scopedAsset, scopedSpace, scopedTenancy, type TenancyRef } from './care-common.ts';
 
 /** Map a database guard that fired despite the service checks (a race or an unlisted path). */
 export async function guarded(rule: string, run: () => Promise<IdempotentResponse>): Promise<IdempotentResponse> {
@@ -146,7 +146,7 @@ export function mountAssetWriteRoutes(app: Hono<Env>, deps: Deps): void {
         }
         const tenancyCode = body.tenancyCode ?? inspection?.tenancy_code ?? null;
         const tenancy: TenancyRef | null = tenancyCode === null ? null : await scopedTenancy(tx, actor, tenancyCode);
-        requireNoEvidence(body.attachmentRefs);
+        const attachmentRefs = await resolveEvidenceRefs(tx, actor, asset.property_id, body.attachmentRefs);
         if (inspection && tenancy && inspection.tenancy_code !== tenancy.tenancy_code) throw disagree('inspectionCode', 'The inspection belongs to another tenancy');
         if (tenancy && !legAppliesToTenancy(asset, tenancy)) throw disagree('assetCode', "The asset is outside the tenancy's space");
         if (inspection?.status === 'performed') throw guardProblem('FR-012', 'The inspection is performed; its checklist is immutable.');
@@ -159,7 +159,7 @@ export function mountAssetWriteRoutes(app: Hono<Env>, deps: Deps): void {
         const inserted = await tx.execute(sql`
           INSERT INTO condition_record (condition_code, asset_id, inspection_id, tenancy_id, condition_state, notes, attachment_refs, recorded_by)
           VALUES (${body.conditionCode}, ${asset.asset_id}, ${inspection?.inspection_id ?? null}, ${tenancy?.tenancy_id ?? null}, ${body.conditionState},
-                  ${body.notes ?? null}, ${'{}'}::text[], ${actor.userId})
+                  ${body.notes ?? null}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(attachmentRefs)}::jsonb)), ${actor.userId})
           ON CONFLICT DO NOTHING RETURNING condition_id`);
         if (!inserted.rows[0]) throw problems.duplicate('conditionCode', 'A condition record with this code already exists.');
         return {
@@ -167,7 +167,7 @@ export function mountAssetWriteRoutes(app: Hono<Env>, deps: Deps): void {
           status: 201,
           audit: {
             action: 'CONDITION_CREATE', targetType: 'condition_record', targetId: body.conditionCode, propertyId: BigInt(asset.property_id), before: null,
-            after: { conditionCode: body.conditionCode, assetCode: body.assetCode, inspectionCode: body.inspectionCode ?? null, tenancyCode, conditionState: body.conditionState, notes: body.notes ?? null, attachmentRefs: [] },
+            after: { conditionCode: body.conditionCode, assetCode: body.assetCode, inspectionCode: body.inspectionCode ?? null, tenancyCode, conditionState: body.conditionState, notes: body.notes ?? null, attachmentRefs },
           },
         } satisfies MutationOutcome;
       },

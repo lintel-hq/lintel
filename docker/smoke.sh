@@ -62,4 +62,25 @@ codes = sorted(p['propertyCode'] for p in body['items'])
 print('properties:', codes)
 assert codes == ['PROP-DEMO-KTP', 'PROP-DEMO-SMP'], codes
 PY
+
+echo "== POST /v1/evidence and GET /v1/evidence/{ref} (private volume)"
+CSRF=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['csrfToken'])" "$TMP/login")
+IDEM=$(python3 -c "import uuid; print(uuid.uuid4())")
+PNG_B64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+code=$(curl -sS -b "$TMP/jar" -o "$TMP/ev_up" -w '%{http_code}' \
+  -H 'Content-Type: application/json' -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" -H "Idempotency-Key: $IDEM" \
+  --data "{\"propertyCode\":\"PROP-DEMO-SMP\",\"mediaType\":\"image/png\",\"contentBase64\":\"$PNG_B64\"}" \
+  "$BASE/v1/evidence")
+[ "$code" = 201 ] || { cat "$TMP/ev_up"; fail "evidence upload answered $code"; }
+EV_REF=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['resultId'])" "$TMP/ev_up")
+code=$(curl -sS -b "$TMP/jar" -D "$TMP/ev_get.h" -o "$TMP/ev_get" -w '%{http_code}' "$BASE/v1/evidence/$EV_REF")
+[ "$code" = 200 ] || { cat "$TMP/ev_get"; fail "evidence get answered $code"; }
+grep -qi '^cache-control: no-store' "$TMP/ev_get.h" || fail "evidence cache-control"
+python3 - "$TMP/ev_get" "$EV_REF" "$PNG_B64" <<'PY'
+import json, sys
+obj = json.load(open(sys.argv[1]))
+assert obj == {'evidenceRef': sys.argv[2], 'mediaType': 'image/png', 'contentBase64': sys.argv[3]}, obj
+PY
+echo "evidence ok ($EV_REF)"
+
 echo "SMOKE OK"

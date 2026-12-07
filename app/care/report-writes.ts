@@ -28,7 +28,7 @@ import { pathCode } from '../rent/common.ts';
 import { TENANCY_SPACE } from '../rent/tenancy-routes.ts';
 import { guarded } from './asset-writes.ts';
 import {
-  assetAppliesSql, disagree, guardProblem, legAppliesToTenancy, requireNoEvidence, scopedAsset, scopedSpace, scopedTenancy,
+  assetAppliesSql, disagree, guardProblem, legAppliesToTenancy, resolveEvidenceRefs, scopedAsset, scopedSpace, scopedTenancy,
   tenancyRefSelect, type AssetRef, type TenancyRef,
 } from './care-common.ts';
 
@@ -111,7 +111,7 @@ async function scopedBaseline(executor: Executor, actor: Actor, code: string): P
 async function resolveCreateTarget(executor: Executor, actor: Actor, body: {
   unitCode: string; roomCode?: string | null; spaceCode?: string | null; tenancyCode?: string | null; assetCode?: string | null;
   issueCategoryCode: string; attachmentRefs?: string[];
-}): Promise<{ leg: Leg; propertyId: string; tenancy: TenancyRef | null; asset: AssetRef | null; categoryId: string }> {
+}): Promise<{ leg: Leg; propertyId: string; tenancy: TenancyRef | null; asset: AssetRef | null; categoryId: string; attachmentRefs: string[] }> {
   let leg: Leg;
   let propertyId: string;
   let tenancy: TenancyRef | null = null;
@@ -139,10 +139,10 @@ async function resolveCreateTarget(executor: Executor, actor: Actor, body: {
     if (body.assetCode != null) asset = await scopedAsset(executor, actor, body.assetCode);
   }
   const category = await one<{ issue_category_id: string }>(executor, sql`SELECT issue_category_id::text AS issue_category_id FROM issue_category WHERE category_code = ${body.issueCategoryCode}`);
-  requireNoEvidence(body.attachmentRefs);
+  const attachmentRefs = await resolveEvidenceRefs(executor, actor, propertyId, body.attachmentRefs);
   if (tenancy && !legAppliesToTenancy(leg, tenancy)) throw disagree('tenancyCode', "The reported space is outside the tenancy's space");
   if (asset && !assetFitsLeg(asset, leg)) throw disagree('assetCode', 'The asset is outside the reported space');
-  return { leg, propertyId, tenancy, asset, categoryId: category.issue_category_id };
+  return { leg, propertyId, tenancy, asset, categoryId: category.issue_category_id, attachmentRefs };
 }
 
 async function lockReport(tx: Executor, actor: Actor, code: string): Promise<ReportLock> {
@@ -204,11 +204,12 @@ export function mountReportWriteRoutes(app: Hono<Env>, deps: Deps): void {
     const out = await guarded('FR-010', () => runIdempotent(deps.database, {
       actor, method: c.req.method, path: c.req.path, key: c.get('idempotencyKey'), body,
       execute: async tx => {
-        const { leg, propertyId, tenancy, asset, categoryId } = await resolveCreateTarget(tx, actor, body);
+        const { leg, propertyId, tenancy, asset, categoryId, attachmentRefs } = await resolveCreateTarget(tx, actor, body);
         const inserted = await tx.execute(sql`
-          INSERT INTO damage_report (report_code, unit_id, room_id, bed_space_id, tenancy_id, asset_id, issue_category_id, description, reported_by, reported_at)
+          INSERT INTO damage_report (report_code, unit_id, room_id, bed_space_id, tenancy_id, asset_id, issue_category_id, description, attachment_refs, reported_by, reported_at)
           VALUES (${reportCode}, ${leg.unit_id}, ${leg.room_id}, ${leg.bed_space_id}, ${tenancy?.tenancy_id ?? null}, ${asset?.asset_id ?? null},
-                  ${categoryId}, ${body.description}, ${actor.userId}, coalesce(${body.reportedAt ?? null}::timestamptz, now()))
+                  ${categoryId}, ${body.description}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(attachmentRefs)}::jsonb)),
+                  ${actor.userId}, coalesce(${body.reportedAt ?? null}::timestamptz, now()))
           ON CONFLICT DO NOTHING RETURNING report_id`);
         if (!inserted.rows[0]) throw problems.duplicate('reportCode', 'A damage report with this code already exists.');
         return {

@@ -42,9 +42,23 @@ export function guardProblem(rule: string, detail: string): HttpProblem {
 
 export const disagree = (path: string, message: string) => problems.invalidInput('The supplied references do not share one space ancestry.', [{ path, message }]);
 
-/** Evidence refs: no evidence store exists yet (app/README.md, Gaps), so no ref resolves in scope. */
-export function requireNoEvidence(refs: readonly string[] | undefined): void {
-  if (refs && refs.length > 0) throw problems.notFound();
+/** Resolve attachment evidence refs inside the target property scope (SR-29; unknown or out of scope is 404). */
+export async function resolveEvidenceRefs(
+  tx: Executor,
+  actor: Actor,
+  propertyId: string,
+  refs: readonly string[] | undefined,
+): Promise<string[]> {
+  if (!refs || refs.length === 0) return [];
+  const unique = [...new Set(refs)];
+  const ownerCheck = actor.role === 'tenant' ? sql`AND actor_id = ${actor.userId}` : sql``;
+  const rows = await tx.execute<{ n: number }>(sql`
+    SELECT count(DISTINCT target_id)::int AS n FROM audit_log
+    WHERE action = 'EVIDENCE_CREATE' AND target_type = 'evidence'
+      AND property_id = ${propertyId}::bigint ${ownerCheck}
+      AND target_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(unique)}::jsonb))`);
+  if ((rows.rows[0]?.n ?? 0) !== unique.length) throw problems.notFound();
+  return [...refs];
 }
 
 export type UnitRef = { unit_id: string; property_id: string };
