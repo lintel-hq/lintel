@@ -37,8 +37,8 @@
 //   evidence (recorded in audit_log action EVIDENCE_CREATE) never returns
 //   synthetic content if its underlying disk file is missing.
 import { randomUUID } from 'node:crypto';
-import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readdirSync, realpathSync, type Stats } from 'node:fs';
+import { chmod, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { sql } from 'drizzle-orm';
@@ -70,6 +70,102 @@ function staysInsideRoot(rootPath: string, candidatePath: string): boolean {
   const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
   const rel = relative(norm(rootPath), norm(candidatePath));
   return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+export interface DirPermissionOpsSync {
+  platform?: NodeJS.Platform;
+  lstatFn?: (path: string) => Pick<Stats, 'mode' | 'isDirectory' | 'isSymbolicLink'>;
+  chmodFn?: (path: string, mode: number) => void;
+}
+
+export interface DirPermissionOpsAsync {
+  platform?: NodeJS.Platform;
+  lstatFn?: (path: string) => Promise<Pick<Stats, 'mode' | 'isDirectory' | 'isSymbolicLink'>>;
+  chmodFn?: (path: string, mode: number) => Promise<void>;
+}
+
+/**
+ * Enforce and validate private 0700 permissions on an existing evidence directory.
+ * mkdir(..., { mode: 0o700 }) does not tighten pre-existing directories; on POSIX,
+ * group/world bits (0o077) are cleared via chmod(0o700) and re-verified via lstat.
+ */
+export function enforcePrivateDirSync(dirPath: string, label: string, ops: DirPermissionOpsSync = {}): void {
+  const platform = ops.platform ?? process.platform;
+  const statFn = ops.lstatFn ?? lstatSync;
+  const chmodFn = ops.chmodFn ?? chmodSync;
+  const info = statFn(dirPath);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new ConfigError(`${label} must be a real directory, not a symlink`);
+  }
+  if (platform === 'win32') return;
+  if ((info.mode & 0o077) !== 0 || (info.mode & 0o700) !== 0o700) {
+    try {
+      chmodFn(dirPath, 0o700);
+    } catch {
+      throw new ConfigError(`${label} has non-private permissions and could not be restricted to 0700`);
+    }
+  }
+  const verified = statFn(dirPath);
+  if (verified.isSymbolicLink() || !verified.isDirectory() || (verified.mode & 0o077) !== 0 || (verified.mode & 0o700) !== 0o700) {
+    throw new ConfigError(`${label} must have private 0700 permissions`);
+  }
+}
+
+export async function enforcePrivateDir(dirPath: string, label: string, ops: DirPermissionOpsAsync = {}): Promise<void> {
+  const platform = ops.platform ?? process.platform;
+  const statFn = ops.lstatFn ?? lstat;
+  const chmodFn = ops.chmodFn ?? chmod;
+  const info = await statFn(dirPath);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error(`${label} must be a real directory, not a symlink`);
+  }
+  if (platform === 'win32') return;
+  if ((info.mode & 0o077) !== 0 || (info.mode & 0o700) !== 0o700) {
+    try {
+      await chmodFn(dirPath, 0o700);
+    } catch {
+      throw new Error(`${label} has non-private permissions and could not be restricted to 0700`);
+    }
+  }
+  const verified = await statFn(dirPath);
+  if (verified.isSymbolicLink() || !verified.isDirectory() || (verified.mode & 0o077) !== 0 || (verified.mode & 0o700) !== 0o700) {
+    throw new Error(`${label} must have private 0700 permissions`);
+  }
+}
+
+export interface AtomicWriteOps {
+  platform?: NodeJS.Platform;
+  writeFileFn?: (path: string, data: Buffer, options: { mode: number }) => Promise<void>;
+  chmodFn?: (path: string, mode: number) => Promise<void>;
+  renameFn?: (oldPath: string, newPath: string) => Promise<void>;
+  rmFn?: (path: string, options: { force: boolean }) => Promise<void>;
+}
+
+/**
+ * Write an evidence file via a sibling temporary file and atomic rename, ensuring
+ * the temporary file is always unlinked if writeFile, chmod, or rename fails.
+ */
+export async function writeEvidenceBlobAtomically(
+  targetFile: string,
+  bytes: Buffer,
+  ops: AtomicWriteOps = {},
+): Promise<void> {
+  const platform = ops.platform ?? process.platform;
+  const writeFn = ops.writeFileFn ?? writeFile;
+  const chmodFn = ops.chmodFn ?? chmod;
+  const renameFn = ops.renameFn ?? rename;
+  const rmFn = ops.rmFn ?? rm;
+  const tmpFile = `${targetFile}.tmp-${randomUUID()}`;
+  try {
+    await writeFn(tmpFile, bytes, { mode: 0o600 });
+    if (platform !== 'win32') {
+      await chmodFn(tmpFile, 0o600);
+    }
+    await renameFn(tmpFile, targetFile);
+  } catch (error) {
+    await rmFn(tmpFile, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -104,10 +200,7 @@ export function resolveSafeEvidenceFile(rootDir: string, propertyId: string, evi
 
 async function ensureSafePropertyDir(storageRoot: string, propDir: string): Promise<void> {
   await mkdir(propDir, { recursive: true, mode: 0o700 });
-  const dirInfo = await lstat(propDir);
-  if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
-    throw new Error('Evidence property directory must be a real directory');
-  }
+  await enforcePrivateDir(propDir, 'Evidence property directory');
   const [realRoot, realDir] = await Promise.all([realpath(storageRoot), realpath(propDir)]);
   if (!staysInsideRoot(realRoot, realDir)) {
     throw new Error('Evidence property directory escapes storage root');
@@ -228,10 +321,16 @@ function initStorageRoot(deps: Deps): string | null {
   if (typeof evidenceRoot === 'string') {
     const safeRoot = assertPrivateEvidenceRoot(evidenceRoot, webRoot);
     mkdirSync(safeRoot, { recursive: true, mode: 0o700 });
+    enforcePrivateDirSync(safeRoot, 'EVIDENCE_ROOT');
     try {
       accessSync(safeRoot, constants.R_OK | constants.W_OK);
     } catch {
       throw new ConfigError('EVIDENCE_ROOT must be a readable and writable directory');
+    }
+    for (const entry of readdirSync(safeRoot, { withFileTypes: true })) {
+      if (PROPERTY_ID_RE.test(entry.name)) {
+        enforcePrivateDirSync(join(safeRoot, entry.name), `EVIDENCE_ROOT property directory ${entry.name}`);
+      }
     }
     return safeRoot;
   }
@@ -242,6 +341,7 @@ function initStorageRoot(deps: Deps): string | null {
   }
   const fallbackRoot = join(tmpdir(), 'lintel-evidence-fallback');
   mkdirSync(fallbackRoot, { recursive: true, mode: 0o700 });
+  enforcePrivateDirSync(fallbackRoot, 'EVIDENCE_ROOT fallback');
   return assertPrivateEvidenceRoot(fallbackRoot, webRoot);
 }
 
@@ -265,6 +365,7 @@ export function mountEvidenceRoutes(app: Hono<Env>, deps: Deps): void {
     const bytes = Buffer.from(body.contentBase64, 'base64');
     validateImageMagic(body.mediaType, bytes);
 
+    let pendingTmpFile: string | null = null;
     let writtenFile: string | null = null;
     try {
       const out = await runIdempotent(deps.database, {
@@ -274,10 +375,14 @@ export function mountEvidenceRoutes(app: Hono<Env>, deps: Deps): void {
           const evidenceRef = `EV-${randomUUID()}`;
           const targetFile = resolveSafeEvidenceFile(activeRoot, prop.property_id, evidenceRef);
           await ensureSafePropertyDir(activeRoot, dirname(targetFile));
-          const tmpFile = `${targetFile}.tmp-${randomUUID()}`;
-          await writeFile(tmpFile, bytes, { mode: 0o600 });
-          await rename(tmpFile, targetFile);
+          await writeEvidenceBlobAtomically(targetFile, bytes, {
+            writeFileFn: async (tmpPath, data, opts) => {
+              pendingTmpFile = tmpPath;
+              await writeFile(tmpPath, data, opts);
+            },
+          });
           writtenFile = targetFile;
+          pendingTmpFile = null;
           return {
             result: { resultId: evidenceRef, resource: 'evidence', code: 'CREATED' },
             status: 201,
@@ -299,6 +404,9 @@ export function mountEvidenceRoutes(app: Hono<Env>, deps: Deps): void {
       });
       return respond(c, out.body, out.status);
     } catch (error) {
+      if (pendingTmpFile !== null) {
+        await rm(pendingTmpFile, { force: true }).catch(() => {});
+      }
       if (writtenFile !== null) {
         await rm(writtenFile, { force: true }).catch(() => {});
       }
@@ -316,6 +424,7 @@ export function mountEvidenceRoutes(app: Hono<Env>, deps: Deps): void {
     const access = await resolveEvidenceAccess(db, actor, rawRef);
     const filePath = resolveSafeEvidenceFile(activeRoot, access.propertyId, rawRef);
     try {
+      await enforcePrivateDir(dirname(filePath), 'Evidence property directory');
       const info = await lstat(filePath);
       if (info.isSymbolicLink() || !info.isFile()) {
         throw problems.notFound();

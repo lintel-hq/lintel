@@ -2,7 +2,8 @@
 // SR-10, SR-12, FR-008 scope, FR-010/012/018 attachments, FR-024 replay,
 // NFR-SEC-006 no-store headers).
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { writeFile as writeFileAsync } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -10,7 +11,9 @@ import { schemas } from '../../contracts/zod/index.ts';
 import { createApp } from '../core/app.ts';
 import { ConfigError, loadConfig } from '../core/config.ts';
 import { MAX_JSON_BYTES } from '../core/http.ts';
-import { resolveSafeEvidenceFile } from '../care/evidence-routes.ts';
+import {
+  enforcePrivateDir, enforcePrivateDirSync, resolveSafeEvidenceFile, writeEvidenceBlobAtomically,
+} from '../care/evidence-routes.ts';
 import {
   ORIGIN, authed, count, createUser, ensureProperty, expectProblem, get, harness, login, nextIp, post, testConfig,
   type Harness, type Session, type TestUser,
@@ -505,6 +508,114 @@ describe('BE-A3 scoped private evidence storage (SR-29)', () => {
       }
     } finally {
       rmSync(tmpSandbox, { recursive: true, force: true });
+    }
+  });
+
+  it('TC-NFR-SEC-006-APP-11 tightens or rejects permissive pre-existing root/property directories and cleans up temporary files when write or rename fails', async () => {
+    const [propA] = await q<{ property_id: string }>(`SELECT property_id::text AS property_id FROM property WHERE property_code='PROP-EV-A'`);
+    const permSandbox = mkdtempSync(join(tmpdir(), 'lintel-ev-perm-'));
+    try {
+      // 1. Pre-existing permissive (0777) EVIDENCE_ROOT and property subdirectory are tightened to 0700 at production startup and runtime.
+      const permissiveRoot = join(permSandbox, 'preexisting-root');
+      const permissivePropDir = join(permissiveRoot, propA.property_id);
+      mkdirSync(permissivePropDir, { recursive: true, mode: 0o777 });
+      chmodSync(permissiveRoot, 0o777);
+      chmodSync(permissivePropDir, 0o777);
+
+      const prodApp = harness({
+        config: testConfig({ production: true, appOrigin: 'https://lintel.example', evidenceRoot: permissiveRoot }),
+      });
+      try {
+        if (process.platform !== 'win32') {
+          expect(lstatSync(permissiveRoot).mode & 0o777).toBe(0o700);
+          expect(lstatSync(permissivePropDir).mode & 0o777).toBe(0o700);
+        }
+
+        // Loosen property directory again at runtime and verify upload re-enforces 0700 on directory and 0600 on blob.
+        chmodSync(permissivePropDir, 0o755);
+        const loginRes = await post(prodApp, '/v1/auth/login', {
+          email: landlordAUser.email,
+          password: 'correct horse battery staple',
+        }, { Origin: 'https://lintel.example' });
+        expect(loginRes.status).toBe(200);
+        const cookie = (loginRes.headers.get('Set-Cookie') ?? '').split(';')[0];
+        const csrf = ((await loginRes.json()) as { csrfToken: string }).csrfToken;
+
+        const upRes = await Promise.resolve(prodApp.app.request('/v1/evidence', {
+          method: 'POST',
+          headers: {
+            Origin: 'https://lintel.example',
+            'Content-Type': 'application/json',
+            Cookie: cookie,
+            'X-CSRF-Token': csrf,
+            'Idempotency-Key': randomUUID(),
+          },
+          body: JSON.stringify({
+            propertyCode: 'PROP-EV-A',
+            mediaType: 'image/png',
+            contentBase64: PNG_BYTES.toString('base64'),
+          }),
+        }));
+        expect(upRes.status).toBe(201);
+        const uploadedRef = ((await upRes.json()) as { resultId: string }).resultId;
+        const uploadedPath = resolveSafeEvidenceFile(permissiveRoot, propA.property_id, uploadedRef);
+        if (process.platform !== 'win32') {
+          expect(lstatSync(permissivePropDir).mode & 0o777).toBe(0o700);
+          expect(lstatSync(uploadedPath).mode & 0o777).toBe(0o600);
+        }
+      } finally {
+        await prodApp.close();
+      }
+
+      // 2. Platform-independent verification of POSIX mode enforcement and fail-closed refusal when chmod fails or mount ignores 0700.
+      let simulatedMode = 0o40755;
+      enforcePrivateDirSync('/virtual/evidence', 'EVIDENCE_ROOT', {
+        platform: 'linux',
+        lstatFn: () => ({ mode: simulatedMode, isDirectory: () => true, isSymbolicLink: () => false }),
+        chmodFn: (_p, mode) => { simulatedMode = 0o40000 | mode; },
+      });
+      expect(simulatedMode & 0o777).toBe(0o700);
+
+      expect(() => enforcePrivateDirSync('/virtual/ro-evidence', 'EVIDENCE_ROOT', {
+        platform: 'linux',
+        lstatFn: () => ({ mode: 0o40755, isDirectory: () => true, isSymbolicLink: () => false }),
+        chmodFn: () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); },
+      })).toThrow(ConfigError);
+
+      expect(() => enforcePrivateDirSync('/virtual/ignoring-mount', 'EVIDENCE_ROOT', {
+        platform: 'linux',
+        lstatFn: () => ({ mode: 0o40777, isDirectory: () => true, isSymbolicLink: () => false }),
+        chmodFn: () => { /* mount ignores chmod and stays 0777 */ },
+      })).toThrow(/0700/);
+
+      await expect(enforcePrivateDir('/virtual/prop', 'Evidence property directory', {
+        platform: 'linux',
+        lstatFn: async () => ({ mode: 0o40750, isDirectory: () => true, isSymbolicLink: () => false }),
+        chmodFn: async () => { /* retains group rx */ },
+      })).rejects.toThrow(/0700/);
+
+      // 3. Temporary file cleanup when writeFile fails mid-write or rename fails before final registration.
+      const atomicDir = join(permSandbox, 'atomic-cleanup');
+      mkdirSync(atomicDir, { recursive: true });
+      const targetBlob = join(atomicDir, `EV-${randomUUID()}.bin`);
+
+      await expect(writeEvidenceBlobAtomically(targetBlob, PNG_BYTES, {
+        writeFileFn: async (tmpPath, data) => {
+          await writeFileAsync(tmpPath, data.subarray(0, 4));
+          throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+        },
+      })).rejects.toThrow(/ENOSPC/);
+      expect(readdirSync(atomicDir)).toEqual([]);
+
+      await expect(writeEvidenceBlobAtomically(targetBlob, PNG_BYTES, {
+        renameFn: async () => {
+          throw Object.assign(new Error('EIO: rename failed'), { code: 'EIO' });
+        },
+      })).rejects.toThrow(/EIO/);
+      expect(readdirSync(atomicDir)).toEqual([]);
+      expect(existsSync(targetBlob)).toBe(false);
+    } finally {
+      rmSync(permSandbox, { recursive: true, force: true });
     }
   });
 });
