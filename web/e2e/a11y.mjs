@@ -100,6 +100,19 @@ const openAccountMenu = async page => {
 // name, role (null = signed out), path, widths, ready text, optional action before the scan.
 // Order matters: the condition and perform writes come after the pending checklist scans.
 const SCANS = [
+  ['upkeep-tenant-list', 'tenant', '/damage-reports', NARROW, 'Your reports'],
+  ['upkeep-tenant-filing', 'tenant', '/damage-reports', NARROW, 'Issue category (required)', openDialog('Report damage')],
+  ['upkeep-tenant-required', 'tenant', '/damage-reports', NARROW, 'Describe the damage.', async page => {
+    await openDialog('Report damage')(page);
+    await page.getByRole('dialog').getByLabel('Report code').waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: 'Submit report' }).click();
+  }],
+  ['upkeep-staff-list', 'landlord', '/damage-reports', NARROW, 'REPORT-MOVEOUT-02C'],
+  ['upkeep-staff-verify', 'landlord', '/damage-reports/REPORT-MOVEOUT-02C', NARROW, 'Classification', openDialog('Verify damage')],
+  ['upkeep-staff-transition', 'landlord', '/damage-reports/REPORT-MOVEOUT-02A', NARROW, 'Confirm the change', openDialog('Mark for repair')],
+  ['upkeep-staff-resolution', 'landlord', '/damage-reports/REPORT-MOVEOUT-02A', NARROW, 'Resolution note', openDialog('Close report')],
+  ['upkeep-tenant-denied', 'tenant', '/damage-reports/REPORT-MOVEOUT-02C', NARROW, 'Not available'],
+
   ['sign-in', null, '/sign-in', NARROW, 'Sign in'],
   ['sign-in-error', null, '/sign-in', [1280], 'do not match', async page => {
     await page.getByLabel('Email').fill(ACCOUNTS.landlord);
@@ -469,6 +482,82 @@ await check('reduced-motion-stops-dialog-animation', async () => {
   const full = await durationOf('no-preference');
   assert(reduced <= 0.001, `dialog animates for ${reduced}s under prefers-reduced-motion`);
   assert(full > 0 && full <= 0.2, `dialog animation is ${full}s without the preference (expected up to 0.2s)`);
+});
+
+// Issue #140: exercise new writes on the disposable fixture database only.
+// A new tenant report is independent of the earlier inspection and billing scans.
+await check('upkeep-filing-and-repair-lifecycle', async () => {
+  const code = `REPORT-A11Y-${Date.now()}`;
+  const tenant = await (await contextFor('tenant')).newPage();
+  const staff = await (await contextFor('landlord')).newPage();
+  async function select(page, name, option) {
+    await page.getByRole('dialog').getByRole('combobox', { name }).click();
+    const choices = page.getByRole('option');
+    if (option) await choices.filter({ hasText: option }).first().click();
+    else await choices.first().click();
+  }
+  async function submit(page, name) {
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name, exact: true }).click();
+    await dialog.waitFor({ state: 'detached', timeout: 15000 });
+  }
+  async function scanDialog(page, name) {
+    await page.getByRole('dialog').waitFor();
+    await page.waitForFunction(() => ![...document.querySelectorAll('[role="status"]')].some(e => /^Loading/.test(e.textContent ?? '')));
+    const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+    const violations = axe.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.map(n => ({ target: n.target.join(' '), summary: n.failureSummary })) }));
+    results.push({ name, role: 'landlord', width: 375, passes: axe.passes.length, violations });
+    failing += violations.filter(v => FAIL_ON.has(v.impact ?? '')).length;
+  }
+  try {
+    await tenant.setViewportSize({ width: 375, height: 812 });
+    await tenant.goto(`${base}/damage-reports`);
+    await openDialog('Report damage')(tenant);
+    const form = tenant.getByRole('dialog');
+    await form.getByLabel('Report code').fill(code);
+    await select(tenant, 'Issue category (required)');
+    await form.getByLabel('Description', { exact: true }).fill('Synthetic accessibility repair lifecycle');
+    await submit(tenant, 'Submit report');
+    await tenant.getByText(code, { exact: true }).first().waitFor({ timeout: 15000 });
+    await staff.setViewportSize({ width: 375, height: 812 });
+    await staff.goto(`${base}/damage-reports/${code}`);
+    await openDialog('Verify damage')(staff);
+    await submit(staff, 'Verify damage');
+    // The seeded tenant T-0003 occupies this bed in 001_core1205.sql.
+    await staff.goto(`${base}/units/U-1205`);
+    const row = staff.getByRole('row').filter({ has: staff.getByRole('cell', { name: 'U-1205-BR1-B3', exact: true }) });
+    await row.getByRole('button', { name: /^Restrict / }).click();
+    await scanDialog(staff, 'upkeep-restrict-dialog');
+    await select(staff, 'Damage report (required)', code);
+    await staff.getByRole('dialog').getByLabel('Reason').fill('Synthetic restriction');
+    await submit(staff, 'Restrict space');
+    await staff.goto(`${base}/damage-reports/${code}`);
+    await openDialog('Mark for repair')(staff);
+    await submit(staff, 'Mark for repair');
+    await openDialog('Record repair')(staff);
+    await scanDialog(staff, 'upkeep-repair-dialog');
+    const repair = staff.getByRole('dialog');
+    await repair.getByLabel('Repair action').fill('Synthetic repair completed');
+    await repair.getByLabel('Cost (PHP)').fill('125.50');
+    await repair.getByLabel('Completion date and time (Manila)').fill('2026-10-01T10:00');
+    await submit(staff, 'Record repair');
+    await staff.getByText('Synthetic repair completed', { exact: true }).waitFor();
+    await openDialog('Mark repaired')(staff);
+    await submit(staff, 'Mark repaired');
+    await openDialog('Close report')(staff);
+    await submit(staff, 'Close report');
+    await staff.getByText('Closed', { exact: true }).first().waitFor();
+    await staff.goto(`${base}/units/U-1205`);
+    await row.getByRole('button', { name: /^Clear restriction for / }).click();
+    await scanDialog(staff, 'upkeep-clear-dialog');
+    await select(staff, 'Damage report (required)', code);
+    await staff.getByRole('dialog').getByLabel('Reason').fill('Synthetic clearance after completed repair');
+    await submit(staff, 'Clear restriction');
+    await row.getByRole('button', { name: /^Restrict / }).waitFor();
+  } finally {
+    await tenant.close();
+    await staff.close();
+  }
 });
 
 await browser.close();

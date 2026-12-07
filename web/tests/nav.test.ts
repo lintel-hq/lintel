@@ -4,12 +4,12 @@ import { homeFor, navFor, sectionOf } from '../src/shell/nav';
 
 describe('TC-FR-008-WEB-01 navigation by role', () => {
   it('gives tenants their statements and no staff sections', () => {
-    expect(navFor('tenant').map(i => i.to)).toEqual(['/statements', '/payments']);
+    expect(navFor('tenant').map(i => i.to)).toEqual(['/statements', '/payments', '/damage-reports']);
     expect(homeFor('tenant')).toBe('/statements');
   });
   it('gives landlords and admins the dashboard, Ledger space, bill, inspection and maintenance sections', () => {
     for (const role of ['admin', 'landlord'] as const) {
-      expect(navFor(role).map(i => i.to)).toEqual(['/dashboard', '/properties', '/occupancy', '/stays', '/bills', '/inspections', '/maintenance']);
+      expect(navFor(role).map(i => i.to)).toEqual(['/dashboard', '/properties', '/occupancy', '/stays', '/bills', '/inspections', '/maintenance', '/damage-reports']);
       expect(homeFor(role)).toBe('/dashboard');
     }
   });

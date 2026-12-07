@@ -31,6 +31,9 @@ Date: 2026-10-13. Status: authored target; web/ builds the routes listed under B
 | /account (Change password) | Own password change | All account roles | FR-008 |
 | /maintenance | Maintenance tasks by property and asset, pending first, Complete on a pending task | Landlord scoped; admin | FR-014 |
 | /maintenance/schedules | Maintenance schedules: New schedule, Edit (interval, next due date, active), Generate task | Landlord scoped; admin | FR-014 |
+| /damage-reports | Damage report history and tenant filing dialog with optional photo evidence | Staff scoped; tenant own | FR-010/011 |
+| /damage-reports/:reportCode | Staff report detail, verify, transition, record repair and repair history | Landlord scoped; admin | FR-010/011/015 |
+| /units/:unitCode (Restrict / Clear restriction dialogs) | Room and bed restriction and clearance with reason and associated report | Landlord scoped; admin | FR-019/022/023 |
 
 Read/write scope comes from the server, not visible navigation. The empty/blocked/error and offline states are part of each flow. Follow brand-guide.md for palette/type/voice; no UI screenshot or deployed behavior is claimed.
 

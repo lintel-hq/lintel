@@ -21,6 +21,7 @@ export const NAV: NavItem[] = [
   { to: '/maintenance', label: 'Maintenance', roles: ['admin', 'landlord'], owns: ['/maintenance'] },
   { to: '/statements', label: 'Statements', roles: ['tenant'], owns: ['/statements'] },
   { to: '/payments', label: 'Payments', roles: ['tenant'], owns: ['/payments'] },
+  { to: '/damage-reports', label: 'Damage reports', roles: ['admin', 'landlord', 'tenant'], owns: ['/damage-reports'] },
 ];
 
 export function sectionOf(items: NavItem[], pathname: string): NavItem | undefined {
