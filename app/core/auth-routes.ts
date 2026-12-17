@@ -18,21 +18,27 @@
 // live session and clears failed_login_count and locked_until. Published
 // buckets: POST /v1/auth/password-reset 20 per 15 minutes per client IP and
 // PATCH /v1/auth/me 20 per 15 minutes per user (NFR-SEC-005).
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { writeAudit } from './audit.ts';
-import { csrfTokenFor, ipFingerprint, sha256Hex } from './crypto.ts';
+import { csrfTokenFor, ipFingerprint, newResetToken, sha256Hex } from './crypto.ts';
 import { mount, readBody, respond, sessionTokenFrom, type Deps, type Env } from './http.ts';
 import { dummyHash, hashPassword, needsRehash, verifyPassword } from './password.ts';
 import { problems } from './problem.ts';
 import { assertPasswordPolicy } from './password-policy.ts';
 import { LOCKOUT, RATE_LIMITS, lockoutDurationMs } from './rate-limit.ts';
 import { currentScope, type Role } from './scope.ts';
-import { REVOKE, authenticateToken, clearedSessionCookie, issueSession, revokeSession, revokeUserSessions, sessionCookie } from './session.ts';
+import { REVOKE, RESET_TOKEN_TTL_MINUTES, authenticateToken, clearedSessionCookie, issueSession, revokeSession, revokeUserSessions, sessionCookie } from './session.ts';
 
 interface LoginBody { email: string; password: string }
+interface RegisterBody { fullName: string; email: string; role: 'landlord' | 'tenant'; password: string; confirmPassword?: string }
+interface ForgotPasswordBody { email: string }
 interface PatchMeBody { currentPassword: string; email?: string; newPassword?: string }
 interface PasswordResetBody { token: string; newPassword: string }
+
+const FORGOT_PASSWORD_MESSAGE = 'If an account matches that email address, password reset instructions have been sent.';
+const ISO = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 
 type UserRow = {
   id: string; email: string; password_hash: string; role: Role; tenant_id: string | null; status: string;
@@ -99,6 +105,114 @@ export function mountAuthRoutes(app: Hono<Env>, deps: Deps): void {
       propertyScope: scope,
       csrfToken: issued.csrfToken,
     }, 200, { 'Set-Cookie': sessionCookie(production, issued.token) });
+  });
+
+  // BE-L7: Public self-registration for landlord and tenant accounts only.
+  // Admin registration is rejected by strict Zod schema (role IN ('landlord','tenant')).
+  // Landlords activate immediately with zero property grants (admin grants access later).
+  // Tenants register as disabled with tenant_id = NULL until an admin links their
+  // existing tenant record and activates them via PATCH /v1/auth/users/{id}.
+  mount(app, deps, 'POST', '/v1/auth/register', async c => {
+    const ipHash = ipFingerprint(deps.clientIp(c), ipHashSalt);
+    const bucket = deps.limiter.hit('registerIp', ipHash ?? 'unknown', RATE_LIMITS.registerIp);
+    if (!bucket.ok) throw problems.rateLimited(bucket.retryAfterSeconds);
+    const body = await readBody<RegisterBody>(c);
+    const fullName = body.fullName.trim();
+    if (!fullName) {
+      throw problems.invalidInput('Full name must not be blank.', [{ path: 'fullName', message: 'Must not be blank' }]);
+    }
+    const normalizedEmail = body.email.trim().toLowerCase();
+    if (body.confirmPassword !== undefined && body.confirmPassword !== body.password) {
+      throw problems.invalidInput('Passwords do not match.', [{ path: 'confirmPassword', message: 'Passwords do not match' }]);
+    }
+    assertPasswordPolicy(body.password, normalizedEmail, 'password');
+
+    const passwordHash = await hashPassword(body.password);
+    const id = randomUUID();
+    const status: 'active' | 'disabled' = body.role === 'landlord' ? 'active' : 'disabled';
+    const activationRequired = status === 'disabled';
+
+    await db.transaction(async tx => {
+      const inserted = await tx.execute<{ id: string }>(sql`
+        INSERT INTO app_user (id, full_name, email, password_hash, role, tenant_id, status)
+        VALUES (${id}, ${fullName}, ${normalizedEmail}, ${passwordHash}, ${body.role}, NULL, ${status})
+        ON CONFLICT (email) DO NOTHING
+        RETURNING id`);
+      if (!inserted.rows.length) {
+        throw problems.duplicate('email', 'A user with this email already exists.');
+      }
+      await writeAudit(tx, {
+        actorType: 'user',
+        actorId: id,
+        actorRole: body.role,
+        action: 'USER_REGISTER',
+        targetType: 'app_user',
+        targetId: id,
+        ipHash,
+        before: null,
+        after: { role: body.role, status },
+        meta: { activationRequired },
+      });
+    });
+
+    const message = activationRequired
+      ? 'Account created. An administrator must link your tenant record and activate your account before sign-in.'
+      : 'Account created. You can sign in now; an administrator must grant property access before property data is visible.';
+    return respond(c, { userId: id, role: body.role, status, activationRequired, message }, 201);
+  });
+
+  // BE-L8: Public password recovery request. Returns a uniform 200 response for
+  // existing active, disabled, and nonexistent emails to prevent account enumeration.
+  // Does not revoke existing sessions before the reset token is actually consumed.
+  mount(app, deps, 'POST', '/v1/auth/forgot-password', async c => {
+    const ipHash = ipFingerprint(deps.clientIp(c), ipHashSalt);
+    const ipBucket = deps.limiter.hit('forgotPasswordIp', ipHash ?? 'unknown', RATE_LIMITS.forgotPasswordIp);
+    if (!ipBucket.ok) throw problems.rateLimited(ipBucket.retryAfterSeconds);
+    const body = await readBody<ForgotPasswordBody>(c);
+    const normalizedEmail = body.email.trim().toLowerCase();
+
+    const emailBucket = deps.limiter.hit('forgotPasswordEmail', normalizedEmail, RATE_LIMITS.forgotPasswordEmail);
+    if (emailBucket.ok) {
+      const found = await db.execute<{ id: string; email: string; role: Role; status: string }>(sql`
+        SELECT id, email::text AS email, role, status
+        FROM app_user WHERE email = ${normalizedEmail}`);
+      const user = found.rows[0];
+      if (user && user.status === 'active') {
+        const token = newResetToken();
+        const updated = await db.execute<{ expires_at: string }>(sql`
+          UPDATE app_user
+          SET reset_token_hash = ${sha256Hex(token)},
+              reset_expires_at = now() + make_interval(mins => ${RESET_TOKEN_TTL_MINUTES}),
+              updated_at = now()
+          WHERE id = ${user.id} AND status = 'active'
+          RETURNING to_char(reset_expires_at AT TIME ZONE 'UTC', ${sql.raw(ISO)}) AS expires_at`);
+        const expiresAt = updated.rows[0]?.expires_at;
+        if (expiresAt) {
+          const resetPath = deps.config.mail?.resetPath ?? '/forgot-password';
+          const resetUrl = `${deps.config.appOrigin}${resetPath}?token=${encodeURIComponent(token)}`;
+          let delivered = false;
+          try {
+            await deps.mailer.sendPasswordReset({ to: user.email, resetUrl, expiresAt });
+            delivered = true;
+          } catch {
+            // Never log raw token, credentials or email PII; still return uniform 200.
+            delivered = false;
+          }
+          await writeAudit(db, {
+            actorType: 'user',
+            actorId: user.id,
+            actorRole: user.role,
+            action: 'PASSWORD_RESET_REQUEST',
+            targetType: 'app_user',
+            targetId: user.id,
+            ipHash,
+            meta: { delivered, ttlMinutes: RESET_TOKEN_TTL_MINUTES },
+          });
+        }
+      }
+    }
+
+    return respond(c, { accepted: true, message: FORGOT_PASSWORD_MESSAGE }, 200);
   });
 
   mount(app, deps, 'POST', '/v1/auth/logout', async c => {

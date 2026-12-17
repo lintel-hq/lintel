@@ -1316,13 +1316,13 @@ describe('BE-L6 (#151) Zero-Orphan Invariants & 32-Table Schema Fidelity', () =>
       'v_repair_history',
       'v_tenant_balance',
     ]);
-    expect(afterCatalog.tableColumnCount).toBe(323);
-    expect(afterCatalog.constraintTotal).toBe(225);
+    expect(afterCatalog.tableColumnCount).toBe(324);
+    expect(afterCatalog.constraintTotal).toBe(226);
     expect(afterCatalog.constraintsByKind).toEqual({
       p: 32,
       f: 79,
       u: 35,
-      c: 74,
+      c: 75,
       x: 3,
     });
     expect(afterCatalog.userTriggerCount).toBe(53);

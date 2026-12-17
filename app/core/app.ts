@@ -7,6 +7,7 @@ import { APP_DB_ROLE, type Database } from './db.ts';
 import { ipFingerprint } from './crypto.ts';
 import { securityHeaders } from './headers.ts';
 import { bodyCap, mount, respond, type Deps, type Env } from './http.ts';
+import { createMailer, type Mailer } from './mailer.ts';
 import { HttpProblem, problems, toProblemResponse } from './problem.ts';
 import { RATE_LIMITS, RateLimiter } from './rate-limit.ts';
 import { mountAuthRoutes } from './auth-routes.ts';
@@ -37,6 +38,7 @@ export interface AppOptions {
   database: Database;
   limiter?: RateLimiter;
   clientIp?: (c: Context) => string | null;
+  mailer?: Mailer;
   /** Test-only hook to mount extra handlers behind the same core middleware. */
   extend?: (app: Hono<Env>, deps: Deps) => void;
 }
@@ -61,6 +63,7 @@ export function createApp(options: AppOptions): Hono<Env> {
     database: options.database,
     limiter: options.limiter ?? new RateLimiter(),
     clientIp: options.clientIp ?? socketIp,
+    mailer: options.mailer ?? createMailer(options.config.mail),
   };
   const app = new Hono<Env>();
 

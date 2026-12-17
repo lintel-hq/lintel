@@ -265,6 +265,11 @@ async function patchUser(tx: Tx, id: string, body: PatchUser): Promise<MutationO
     tenantId = tenant.rows[0].tenant_id;
     tenantCode = body.tenantCode;
   }
+  if (role === 'tenant' && status === 'active' && tenantId === null) {
+    throw problems.invalidInput('An active tenant account requires a linked tenantCode.', [
+      { path: 'tenantCode', message: 'Required when activating a tenant account' },
+    ]);
+  }
   if (role === current.role && status === current.status && tenantId === current.tenant_id) {
     // wire-rules.md: a patch with no meaningful change fails validation.
     throw problems.invalidInput('The patch does not change the user.');

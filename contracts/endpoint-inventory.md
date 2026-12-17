@@ -5,6 +5,8 @@ Version:1.18.0. Date:2026-10-21. Status: authored review surface; app/README.md 
 | Method | Path | Request schema | Response schema | Roles | Scope | Requirement |
 |---|---|---|---|---|---|---|
 | POST | /v1/auth/login | Login | LoginResult | public | none | FR-008 |
+| POST | /v1/auth/register | RegisterUser | RegisterResult | public | none | FR-008 |
+| POST | /v1/auth/forgot-password | ForgotPassword | ForgotPasswordResult | public | none | FR-008 |
 | POST | /v1/auth/logout | - | no body | admin, landlord, tenant | self | FR-008 |
 | GET | /v1/auth/me | - | Me | admin, landlord, tenant | self | FR-008 |
 | POST | /v1/auth/users | CreateUser | MutationResult | admin | admin | FR-008 |
@@ -117,6 +119,6 @@ Version:1.18.0. Date:2026-10-21. Status: authored review surface; app/README.md 
 | POST | /v1/evidence | EvidenceUpload | MutationResult | admin, landlord, tenant | evidence | FR-008, FR-012, FR-018 |
 | GET | /v1/evidence/{evidenceRef} | - | EvidenceObject | admin, landlord, tenant | evidence | FR-008, FR-012, FR-018 |
 
-Script-counted pairs: 112; source baseline pairs: 50; JSON schemas: 154. Actual Hono route coverage is a later implementation check; this manifest is an authored contract inventory.
+Script-counted pairs: 114; source baseline pairs: 50; JSON schemas: 158. Actual Hono route coverage is a later implementation check; this manifest is an authored contract inventory.
 
 Source: [wire rules](wire-rules.md), [YAML](openapi.yaml), [Zod](zod/index.ts), PRD/use-cases and current schema/ADR design.

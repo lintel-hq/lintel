@@ -8,6 +8,7 @@ import { getCookie } from 'hono/cookie';
 import { schemas } from '../../contracts/zod/index.ts';
 import type { AppConfig } from './config.ts';
 import type { Database } from './db.ts';
+import type { Mailer } from './mailer.ts';
 import { ipFingerprint, sha256, safeEqual } from './crypto.ts';
 import { HttpProblem, problems, type FieldError } from './problem.ts';
 import type { RateLimiter } from './rate-limit.ts';
@@ -48,6 +49,7 @@ export interface Deps {
   database: Database;
   limiter: RateLimiter;
   clientIp: (c: Context) => string | null;
+  mailer: Mailer;
 }
 
 export type Env = {

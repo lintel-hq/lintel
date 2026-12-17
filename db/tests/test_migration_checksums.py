@@ -234,10 +234,12 @@ class MigrationChecksumTests(unittest.TestCase):
         self._require_container()
 
         # Case 1: Legacy 028 database with seeded data and no lintel_meta
+        all_files = pg.load_migration_files(self.migrations_dir)
+        post_028 = [f.name for f in all_files[28:]]
         db_028 = 'lintel_test_chksum_legacy028'
         self._create_scratch_db(db_028)
         try:
-            for f in pg.load_migration_files(self.migrations_dir):
+            for f in all_files[:28]:
                 pg.sql(f.read_text(encoding='utf-8'), db_028)
             pg.seed('001_core1205', db_028)
             props_before = int(pg.sql('SELECT count(*) FROM property;', db_028))
@@ -245,32 +247,31 @@ class MigrationChecksumTests(unittest.TestCase):
 
             summary = pg.migrate(db_028)
             self.assertEqual(len(summary['baselined']), 28)
-            self.assertEqual(summary['applied'], [])
+            self.assertEqual(summary['applied'], post_028)
 
             sources = set(pg.sql('SELECT source FROM lintel_meta.schema_migrations;', db_028).splitlines())
-            self.assertEqual(sources, {'baselined_legacy'})
+            expected_sources = {'baselined_legacy', 'applied'} if post_028 else {'baselined_legacy'}
+            self.assertEqual(sources, expected_sources)
             self.assertEqual(int(pg.sql('SELECT count(*) FROM property;', db_028)), props_before)
             self.assertEqual(int(pg.sql("SELECT count(*) FROM pg_tables WHERE schemaname='public';", db_028)), 32)
         finally:
             self._drop_scratch_db(db_028)
 
-        # Case 2: Legacy 026 database upgrades cleanly -> 001..026 baselined_legacy, 027..028 applied
+        # Case 2: Legacy 026 database upgrades cleanly -> 001..026 baselined_legacy, 027..latest applied
+        post_026 = [f.name for f in all_files[26:]]
         db_026 = 'lintel_test_chksum_legacy026'
         self._create_scratch_db(db_026)
         try:
-            for f in pg.load_migration_files(self.migrations_dir)[:26]:
+            for f in all_files[:26]:
                 pg.sql(f.read_text(encoding='utf-8'), db_026)
 
             summary = pg.migrate(db_026)
             self.assertEqual(len(summary['baselined']), 26)
-            self.assertEqual(
-                summary['applied'],
-                ['027_consolidate_financial_core.sql', '028_consolidate_upkeep_task.sql'],
-            )
+            self.assertEqual(summary['applied'], post_026)
             legacy_cnt = int(pg.sql("SELECT count(*) FROM lintel_meta.schema_migrations WHERE source='baselined_legacy';", db_026))
             applied_cnt = int(pg.sql("SELECT count(*) FROM lintel_meta.schema_migrations WHERE source='applied';", db_026))
             self.assertEqual(legacy_cnt, 26)
-            self.assertEqual(applied_cnt, 2)
+            self.assertEqual(applied_cnt, len(post_026))
             self.assertEqual(int(pg.sql("SELECT count(*) FROM pg_tables WHERE schemaname='public';", db_026)), 32)
         finally:
             self._drop_scratch_db(db_026)

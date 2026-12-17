@@ -593,13 +593,15 @@ export const app_user = pgTable('app_user', {
   reset_expires_at: timestamp('reset_expires_at', { withTimezone: true, mode: 'string' }),
   created_at: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().default(sql.raw("now()")),
   updated_at: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().default(sql.raw("now()")),
+  full_name: text('full_name'),
 }, t => [
   primaryKey({ name: 'pk_app_user', columns: [t.id] }),
   unique('uq_app_user_email').on(t.email),
   foreignKey({ name: 'fk_app_user_tenant', columns: [t.tenant_id], foreignColumns: [tenant.tenant_id] }).onDelete('restrict').onUpdate('cascade'),
   check('ck_app_user_role', sql.raw("role IN ('landlord','admin','tenant')")),
-  check('ck_app_user_tenant_scope', sql.raw("(tenant_id IS NOT NULL)=(role='tenant')")),
+  check('ck_app_user_tenant_scope', sql.raw("((role <> 'tenant'::text) AND (tenant_id IS NULL)) OR ((role = 'tenant'::text) AND ((tenant_id IS NOT NULL) OR (status = 'disabled'::text)))")),
   check('ck_app_user_status', sql.raw("status IN ('active','disabled')")),
+  check('ck_app_user_full_name', sql.raw("(full_name IS NULL) OR (length(btrim(full_name)) > 0)")),
 ]);
 
 export const user_property_access = pgTable('user_property_access', {

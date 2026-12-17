@@ -1,5 +1,5 @@
 {
-  "version": "1.18.0",
+  "version": "1.19.0",
   "status": "authored-review-pending",
   "baselinePairs": 50,
   "routes": [
@@ -12,6 +12,42 @@
         "FR-008"
       ],
       "body": "Login",
+      "roles": [],
+      "scope": "none",
+      "query": null,
+      "success": 200,
+      "idempotent": false,
+      "csrf": false,
+      "origin": true,
+      "credential": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/register",
+      "operationId": "post_v1_auth_register",
+      "response": "RegisterResult",
+      "requirements": [
+        "FR-008"
+      ],
+      "body": "RegisterUser",
+      "roles": [],
+      "scope": "none",
+      "query": null,
+      "success": 201,
+      "idempotent": false,
+      "csrf": false,
+      "origin": true,
+      "credential": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/forgot-password",
+      "operationId": "post_v1_auth_forgot_password",
+      "response": "ForgotPasswordResult",
+      "requirements": [
+        "FR-008"
+      ],
+      "body": "ForgotPassword",
       "roles": [],
       "scope": "none",
       "query": null,

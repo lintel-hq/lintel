@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "algorithm": "sha256",
-  "total_migrations": 28,
+  "total_migrations": 29,
   "migrations": {
     "001_extensions.sql": {
       "version": "001",
@@ -170,6 +170,12 @@
       "name": "028_consolidate_upkeep_task.sql",
       "sha256": "bdd481b215eaa52104e708a43150e8a1454968c53df944e26858a2e4b3e39da0",
       "bytes": 17199
+    },
+    "029_auth_self_registration.sql": {
+      "version": "029",
+      "name": "029_auth_self_registration.sql",
+      "sha256": "5678a67144c789577e616367c14bf9675412a71aa5bd062f40775519c8ad17f2",
+      "bytes": 1218
     }
   }
 }

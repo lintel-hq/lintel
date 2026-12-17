@@ -211,7 +211,8 @@ Migration 026 / ADR0040 removes table-wide UPDATE, DELETE and TRUNCATE on alloca
 | uq_app_user_email | UNIQUE | app_user | 005 | email | - | - | - | citext unique login identifier (09:136). |
 | fk_app_user_tenant | FK | app_user | 005 | tenant_id | tenant.tenant_id | D | INV-AUTH-002 [CANDIDATE] | Nullable self-scope to a tenant row (09:136); only the INV-AUTH mapping is candidate. |
 | ck_app_user_role | CHECK | app_user | 005 | role | - | - | INV-AUTH-006 [CANDIDATE] | IN (landlord, admin, tenant), 09:136; only the INV-AUTH mapping is candidate. |
-| ck_app_user_tenant_scope | CHECK | app_user | 005 | role, tenant_id | - | - | INV-AUTH-002 [CANDIDATE] | CHECK ((tenant_id IS NOT NULL) = (role = 'tenant')), 09:136; only the INV-AUTH mapping is candidate. |
+| ck_app_user_tenant_scope | CHECK | app_user | 029 | role, tenant_id, status | - | - | INV-AUTH-002 [CANDIDATE] | CHECK ((role <> 'tenant' AND tenant_id IS NULL) OR (role = 'tenant' AND (tenant_id IS NOT NULL OR status = 'disabled'))), updated in migration 029 so disabled self-registered tenants await admin linking while active tenants still require tenant_id. |
+| ck_app_user_full_name | CHECK | app_user | 029 | full_name | - | - | FR-008 | CHECK (full_name IS NULL OR length(btrim(full_name)) > 0), added in migration 029 for optional registrant display name. |
 | pk_user_property_access | PK | user_property_access | 005 | user_id, property_id | - | - | INV-AUTH-002 [CANDIDATE] | Composite primary key (09:138). |
 | fk_user_property_access_user | FK | user_property_access | 005 | user_id | app_user.id | D | INV-AUTH-002 [CANDIDATE] | RESTRICT preserves explicit grant lifecycle; revocation is an audited action, not a cascading parent delete (SR-16). |
 | fk_user_property_access_property | FK | user_property_access | 005 | property_id | property.property_id | D | FR-008 | RESTRICT preserves explicit grant lifecycle; revocation is an audited action, not a cascading parent delete (SR-16). |

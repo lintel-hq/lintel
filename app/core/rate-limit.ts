@@ -9,6 +9,9 @@ const MINUTE = 60_000;
 /** NFR-SEC-005 values. Buckets without a published value are not invented. */
 export const RATE_LIMITS = {
   loginIp: { max: 20, windowMs: 15 * MINUTE },
+  registerIp: { max: 10, windowMs: 15 * MINUTE },
+  forgotPasswordIp: { max: 10, windowMs: 15 * MINUTE },
+  forgotPasswordEmail: { max: 3, windowMs: 15 * MINUTE },
   // ADR0020 D10: token password reset per client IP; self password/email change per user.
   passwordResetIp: { max: 20, windowMs: 15 * MINUTE },
   selfChange: { max: 20, windowMs: 15 * MINUTE },

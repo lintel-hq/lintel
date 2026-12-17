@@ -633,15 +633,22 @@ describe('requirement-backed contract regression checks', () => {
     expect(schemas.Tenancy.safeParse({ ...tenancy, contactEmail: 'a@example.com' }).success).toBe(false);
     expect(schemas.TenancyPage.safeParse({ items: [tenancy], page: 1, limit: 20, total: 1 }).success).toBe(true);
   });
-  it('TC-NFR-API-001-CONTRACT-21 publishes version 1.18.0 with the ADR0038 unused credit of a stay', () => {
+  it('TC-NFR-API-001-CONTRACT-21 publishes version 1.19.0 with ADR0038 unused credit and BE-L7/BE-L8 auth registration and recovery', () => {
     const document = loadContract();
-    expect(document.info.version).toBe('1.18.0');
+    expect(document.info.version).toBe('1.19.0');
     const rules = readFileSync(new URL('../wire-rules.md', import.meta.url), 'utf8');
     for (const phrase of ['## Rulings applied in 1.18.0', 'ADR0038', 'minus its credit_application rows minus its credit_refund_part rows', 'never below zero, and 0 when the tenancy has no credit',
       'not part of balanceCentavos, previousBalanceCentavos or totalDueCentavos', 'never summed across a transfer pair or across the tenant\'s stays', 'a tenant reads it only for its own stays, through its own statements',
-      '1.18.0 applies ADR0038']) {
+      '1.18.0 applies ADR0038', '## Rulings applied in 1.19.0', 'POST /v1/auth/register', 'POST /v1/auth/forgot-password']) {
       expect(rules).toContain(phrase);
     }
+    expect(document.paths['/v1/auth/register'].post['x-roles']).toEqual([]);
+    expect(document.paths['/v1/auth/register'].post['x-origin-required']).toBe(true);
+    expect(document.paths['/v1/auth/forgot-password'].post['x-roles']).toEqual([]);
+    expect(document.paths['/v1/auth/forgot-password'].post['x-origin-required']).toBe(true);
+    expect(schemas.RegisterUser.safeParse({ fullName: 'Ana Cruz', email: 'ana@example.test', role: 'landlord', password: 'long passphrase 123' }).success).toBe(true);
+    expect(schemas.RegisterUser.safeParse({ fullName: 'Ana Cruz', email: 'ana@example.test', role: 'admin', password: 'long passphrase 123' }).success).toBe(false);
+    expect(schemas.ForgotPassword.safeParse({ email: 'ana@example.test' }).success).toBe(true);
   });
   it('TC-FR-003-CONTRACT-04 Tenancy and Statement carry creditBalanceCentavos as a required nonnegative integer; reads, roles and scopes are unchanged (ADR0038)', () => {
     const document = loadContract();

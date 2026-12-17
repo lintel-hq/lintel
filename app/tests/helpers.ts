@@ -55,7 +55,7 @@ export function harness(options: Partial<AppOptions> & { ip?: string } = {}): Ha
     app: undefined as unknown as ReturnType<typeof createApp>, database, fixtures, config, limiter, ip: options.ip ?? nextIp(),
     close: async () => { await database.close(); await fixtures.end(); },
   };
-  h.app = createApp({ config, database, limiter, clientIp: () => h.ip, extend: options.extend });
+  h.app = createApp({ config, database, limiter, clientIp: () => h.ip, mailer: options.mailer, extend: options.extend });
   return h;
 }
 

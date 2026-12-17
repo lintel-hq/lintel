@@ -56,7 +56,7 @@ for (const route of manifest.routes) {
   const success = { description: 'Authorized success; business/SQL guards in the live requirement and schema design.', headers, ...(route.response ? { content: { 'application/json': { schema: ref(route.response) } } } : {}) };
   const responses: any = { [String(route.success)]: success };
   if (route.idempotent && route.success !== 200) responses['200'] = { ...success, description: 'Original committed minimal result, or existing posted cycle result, with zero new domain writes.' };
-  const errors = route.roles.length ? [400, 401, 403, 404, 409, 422, 429, 500] : [400, 401, 429, 500];
+  const errors = route.roles.length ? [400, 401, 403, 404, 409, 422, 429, 500] : route.path === '/v1/auth/register' ? [400, 403, 409, 429, 500] : [400, 401, 429, 500];
   if (route.path === '/v1/health') errors.splice(0, errors.length, 503);
   for (const status of errors) responses[String(status)] = { $ref: `#/components/responses/Problem${status}` };
   const operation: any = {
