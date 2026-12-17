@@ -122,11 +122,11 @@ describe('TC-FR-002-WEB-02 property choice and empty states', () => {
     expect(screen.getByText('0 ended stays at Synthetic Lintel Property.')).toBeTruthy();
   });
 
-  it('offers no write control on the list (read-only, D1)', async () => {
+  it('offers the Assign tenant control on the list', async () => {
     stubList(() => [A]);
     renderRoute('/stays', '/stays', <StaysPage />);
     await screen.findByText('1 current stay in your properties.');
-    expect(screen.queryByRole('button', { name: /assign|transfer|close|new/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Assign tenant' })).toBeTruthy();
   });
 });
 

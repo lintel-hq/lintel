@@ -30,41 +30,15 @@ const TENANT_PAGES: QuickDestination[] = [
   { label: 'Account', detail: 'Change your password', to: '/account' },
 ];
 
-export function ShellTools({ role }: { role: Role }) {
-  const navigate = useNavigate();
-  const isStaff = role !== 'tenant';
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [dismissed, setDismissed] = useState(false);
-
+/** Mounted only while the search dialog is open for staff, so tenant pages never request staff routes. */
+function StaffSearchResults({ query, onSelect }: { query: string; onSelect: (to: string) => void }) {
   const bills = useBills('all', undefined);
   const stays = useTenancies('all', undefined);
 
-  const overdueCount = useMemo(() => {
-    if (!isStaff || !bills.data) return 0;
-    return bills.data.filter(b => b.status === 'overdue' || (b.balanceCentavos > 0 && b.status === 'partial')).length;
-  }, [isStaff, bills.data]);
-
-  const notifications = useMemo(() => {
-    if (!isStaff) {
-      return [
-        { id: 'tenant-statements', label: 'Review your latest statements', to: '/statements' },
-        { id: 'tenant-reports', label: 'Check your damage report updates', to: '/damage-reports' },
-      ];
-    }
-    const items: { id: string; label: string; to: string }[] = [];
-    if (overdueCount > 0) {
-      items.push({ id: 'overdue', label: `${overdueCount} unpaid or overdue bill${overdueCount === 1 ? '' : 's'} need attention`, to: '/bills?pastDue=true' });
-    }
-    items.push({ id: 'reports', label: 'Review open tenant damage reports', to: '/damage-reports' });
-    items.push({ id: 'runs', label: 'Check monthly billing runs', to: '/billing-runs' });
-    return items;
-  }, [isStaff, overdueCount]);
-
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const pages = (isStaff ? STAFF_PAGES : TENANT_PAGES).filter(p => !q || p.label.toLowerCase().includes(q) || p.detail.toLowerCase().includes(q));
-    if (!isStaff || !q) return pages.slice(0, 8);
+    const pages = STAFF_PAGES.filter(p => !q || p.label.toLowerCase().includes(q) || p.detail.toLowerCase().includes(q));
+    if (!q) return pages.slice(0, 8);
 
     const billHits: QuickDestination[] = (bills.data ?? [])
       .filter(b => b.billNumber.toLowerCase().includes(q) || b.tenantName.toLowerCase().includes(q) || b.tenancyCode.toLowerCase().includes(q))
@@ -77,7 +51,59 @@ export function ShellTools({ role }: { role: Role }) {
       .map(s => ({ label: `${s.tenantName} (${s.tenancyCode})`, detail: `Stay, ${s.status}`, to: `/stays/${encodeURIComponent(s.tenancyCode)}` }));
 
     return [...billHits, ...stayHits, ...pages].slice(0, 10);
-  }, [isStaff, query, bills.data, stays.data]);
+  }, [query, bills.data, stays.data]);
+
+  return <SearchList results={results} onSelect={onSelect} />;
+}
+
+function SearchList({ results, onSelect }: { results: QuickDestination[]; onSelect: (to: string) => void }) {
+  return (
+    <ul className="divide-y divide-concrete/60 rounded-control border border-concrete/70">
+      {results.length === 0 ? (
+        <li className="px-14 py-12 text-sm text-ink-2">No matching pages, stays or bills.</li>
+      ) : (
+        results.map(item => (
+          <li key={`${item.to}-${item.label}`}>
+            <button
+              type="button"
+              onClick={() => onSelect(item.to)}
+              className="flex w-full flex-col items-start px-14 py-10 text-left hover:bg-beam-tint/50"
+            >
+              <span className="text-sm font-strong text-ink">{item.label}</span>
+              <span className="text-xs text-ink-2">{item.detail}</span>
+            </button>
+          </li>
+        ))
+      )}
+    </ul>
+  );
+}
+
+export function ShellTools({ role }: { role: Role }) {
+  const navigate = useNavigate();
+  const isStaff = role !== 'tenant';
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [dismissed, setDismissed] = useState(false);
+
+  const notifications = useMemo(() => {
+    if (!isStaff) {
+      return [
+        { id: 'tenant-statements', label: 'Review your latest statements', to: '/statements' },
+        { id: 'tenant-reports', label: 'Check your damage report updates', to: '/damage-reports' },
+      ];
+    }
+    return [
+      { id: 'overdue', label: 'Review past-due bills', to: '/bills?pastDue=true' },
+      { id: 'reports', label: 'Review open tenant damage reports', to: '/damage-reports' },
+      { id: 'runs', label: 'Check monthly billing runs', to: '/billing-runs' },
+    ];
+  }, [isStaff]);
+
+  const tenantResults = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return TENANT_PAGES.filter(p => !q || p.label.toLowerCase().includes(q) || p.detail.toLowerCase().includes(q));
+  }, [query]);
 
   const unreadCount = dismissed ? 0 : notifications.length;
 
@@ -138,24 +164,7 @@ export function ShellTools({ role }: { role: Role }) {
                 onChange={e => setQuery(e.target.value)}
                 autoFocus
               />
-              <ul className="divide-y divide-concrete/60 rounded-control border border-concrete/70">
-                {results.length === 0 ? (
-                  <li className="px-14 py-12 text-sm text-ink-2">No matching pages, stays or bills.</li>
-                ) : (
-                  results.map(item => (
-                    <li key={`${item.to}-${item.label}`}>
-                      <button
-                        type="button"
-                        onClick={() => go(item.to)}
-                        className="flex w-full flex-col items-start px-14 py-10 text-left hover:bg-beam-tint/50"
-                      >
-                        <span className="text-sm font-strong text-ink">{item.label}</span>
-                        <span className="text-xs text-ink-2">{item.detail}</span>
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
+              {isStaff ? <StaffSearchResults query={query} onSelect={go} /> : <SearchList results={tenantResults} onSelect={go} />}
             </div>
           </DialogContent>
         ) : null}
