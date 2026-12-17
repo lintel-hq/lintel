@@ -24,6 +24,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /v1/auth/register
+         * @description Authored interface, not implemented route code. Scope, ancestry, state and rollback are checked in the operation; Zod validates wire shape only.
+         */
+        post: operations["post_v1_auth_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/forgot-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /v1/auth/forgot-password
+         * @description Authored interface, not implemented route code. Scope, ancestry, state and rollback are checked in the operation; Zod validates wire shape only.
+         */
+        post: operations["post_v1_auth_forgot_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -1904,6 +1944,34 @@ export interface components {
                 tenantCode: string;
             };
             csrfToken: string;
+        };
+        RegisterUser: {
+            fullName: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "landlord" | "tenant";
+            password: string;
+            confirmPassword?: string;
+        };
+        RegisterResult: {
+            /** Format: uuid */
+            userId: string;
+            /** @enum {string} */
+            role: "landlord" | "tenant";
+            /** @enum {string} */
+            status: "active" | "disabled";
+            activationRequired: boolean;
+            message: string;
+        };
+        ForgotPassword: {
+            /** Format: email */
+            email: string;
+        };
+        ForgotPasswordResult: {
+            /** @constant */
+            accepted: true;
+            message: string;
         };
         CreateUser: {
             /** Format: email */
@@ -4162,6 +4230,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            429: components["responses"]["Problem429"];
+            500: components["responses"]["Problem500"];
+        };
+    };
+    post_v1_auth_register: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact approved same-origin value; login/password reset require origin without an existing CSRF session. */
+                Origin: components["parameters"]["Origin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterUser"];
+            };
+        };
+        responses: {
+            /** @description Authorized success; business/SQL guards in the live requirement and schema design. */
+            201: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    "X-Content-Type-Options": components["headers"]["X-Content-Type-Options"];
+                    "Referrer-Policy": components["headers"]["Referrer-Policy"];
+                    "X-Frame-Options": components["headers"]["X-Frame-Options"];
+                    "Cross-Origin-Opener-Policy": components["headers"]["Cross-Origin-Opener-Policy"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    "Strict-Transport-Security": components["headers"]["Strict-Transport-Security"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            403: components["responses"]["Problem403"];
+            409: components["responses"]["Problem409"];
+            429: components["responses"]["Problem429"];
+            500: components["responses"]["Problem500"];
+        };
+    };
+    post_v1_auth_forgot_password: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact approved same-origin value; login/password reset require origin without an existing CSRF session. */
+                Origin: components["parameters"]["Origin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPassword"];
+            };
+        };
+        responses: {
+            /** @description Authorized success; business/SQL guards in the live requirement and schema design. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    "X-Content-Type-Options": components["headers"]["X-Content-Type-Options"];
+                    "Referrer-Policy": components["headers"]["Referrer-Policy"];
+                    "X-Frame-Options": components["headers"]["X-Frame-Options"];
+                    "Cross-Origin-Opener-Policy": components["headers"]["Cross-Origin-Opener-Policy"];
+                    "Content-Security-Policy": components["headers"]["Content-Security-Policy"];
+                    "Strict-Transport-Security": components["headers"]["Strict-Transport-Security"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForgotPasswordResult"];
                 };
             };
             400: components["responses"]["Problem400"];

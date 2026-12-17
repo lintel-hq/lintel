@@ -594,7 +594,7 @@ Granularity: one infrastructure record at its declared primary-key grain.
 | email | citext | NO | - | UNIQUE | Login email. |
 | password_hash | text | NO | - | - | Argon2id PHC string. Parameters p=1, m=65536, t=3 (V1-FIX-4). |
 | role | text | NO | - | CHECK landlord/admin/tenant | Role enum. |
-| tenant_id | bigint | YES | - | FK -> tenant.tenant_id; CHECK role=tenant iff set | Self-scope for tenant-role users. |
+| tenant_id | bigint | YES | - | FK -> tenant.tenant_id; CHECK active tenant requires tenant_id, non-tenant requires NULL (mig 029) | Self-scope for tenant-role users; nullable while disabled pending admin linking. |
 | status | text | NO | 'active' | CHECK active/disabled | active or disabled; accounts are disabled rather than deleted. |
 | failed_login_count | int | NO | 0 | - | Lockout counter. |
 | locked_until | timestamptz | YES | - | - | Lockout expiry. |
@@ -603,6 +603,7 @@ Granularity: one infrastructure record at its declared primary-key grain.
 | reset_expires_at | timestamptz | YES | - | - | Reset expiry. |
 | created_at | timestamptz | NO | now() | - | Row creation time. |
 | updated_at | timestamptz | NO | now() | - | Last write time. |
+| full_name | text | YES | - | CHECK NULL or non-blank (mig 029) | Optional registrant display name captured during self-registration (BE-L7). |
 
 Relationships: tenant_id -> tenant.tenant_id
 

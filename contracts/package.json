@@ -1,6 +1,6 @@
 {
   "name": "lintel-contracts",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "private": true,
   "type": "module",
   "description": "Standalone contract authoring and drift checks; not the application scaffold",

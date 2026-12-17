@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Lintel internal HTTP API
-  version: 1.18.0
+  version: 1.19.0
   description: One application, one PostgreSQL schema, one UI. Initial authored review contract; G2 freeze and
     implementation remain pending. YAML is the review/frozen wire authority; matching Zod and route metadata may not
     drift.
@@ -56,6 +56,114 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LoginResult"
+        "400":
+          $ref: "#/components/responses/Problem400"
+        "401":
+          $ref: "#/components/responses/Problem401"
+        "429":
+          $ref: "#/components/responses/Problem429"
+        "500":
+          $ref: "#/components/responses/Problem500"
+      x-roles: []
+      x-property-scope: none
+      x-requirements:
+        - FR-008
+      x-idempotency: auth-lifecycle-or-read
+      x-origin-required: true
+  /v1/auth/register:
+    post:
+      operationId: post_v1_auth_register
+      summary: POST /v1/auth/register
+      description: Authored interface, not implemented route code. Scope, ancestry, state and rollback are checked in the
+        operation; Zod validates wire shape only.
+      tags:
+        - identity
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterUser"
+      responses:
+        "201":
+          description: Authorized success; business/SQL guards in the live requirement and schema design.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/Cache-Control"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/X-Content-Type-Options"
+            Referrer-Policy:
+              $ref: "#/components/headers/Referrer-Policy"
+            X-Frame-Options:
+              $ref: "#/components/headers/X-Frame-Options"
+            Cross-Origin-Opener-Policy:
+              $ref: "#/components/headers/Cross-Origin-Opener-Policy"
+            Content-Security-Policy:
+              $ref: "#/components/headers/Content-Security-Policy"
+            Strict-Transport-Security:
+              $ref: "#/components/headers/Strict-Transport-Security"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterResult"
+        "400":
+          $ref: "#/components/responses/Problem400"
+        "403":
+          $ref: "#/components/responses/Problem403"
+        "409":
+          $ref: "#/components/responses/Problem409"
+        "429":
+          $ref: "#/components/responses/Problem429"
+        "500":
+          $ref: "#/components/responses/Problem500"
+      x-roles: []
+      x-property-scope: none
+      x-requirements:
+        - FR-008
+      x-idempotency: auth-lifecycle-or-read
+      x-origin-required: true
+  /v1/auth/forgot-password:
+    post:
+      operationId: post_v1_auth_forgot_password
+      summary: POST /v1/auth/forgot-password
+      description: Authored interface, not implemented route code. Scope, ancestry, state and rollback are checked in the
+        operation; Zod validates wire shape only.
+      tags:
+        - identity
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPassword"
+      responses:
+        "200":
+          description: Authorized success; business/SQL guards in the live requirement and schema design.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/Cache-Control"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/X-Content-Type-Options"
+            Referrer-Policy:
+              $ref: "#/components/headers/Referrer-Policy"
+            X-Frame-Options:
+              $ref: "#/components/headers/X-Frame-Options"
+            Cross-Origin-Opener-Policy:
+              $ref: "#/components/headers/Cross-Origin-Opener-Policy"
+            Content-Security-Policy:
+              $ref: "#/components/headers/Content-Security-Policy"
+            Strict-Transport-Security:
+              $ref: "#/components/headers/Strict-Transport-Security"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForgotPasswordResult"
         "400":
           $ref: "#/components/responses/Problem400"
         "401":
@@ -11469,6 +11577,88 @@ components:
         - user
         - propertyScope
         - csrfToken
+      additionalProperties: false
+    RegisterUser:
+      type: object
+      properties:
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 160
+        email:
+          type: string
+          format: email
+          pattern: ^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+        role:
+          type: string
+          enum:
+            - landlord
+            - tenant
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        confirmPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+      required:
+        - fullName
+        - email
+        - role
+        - password
+      additionalProperties: false
+    RegisterResult:
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+        role:
+          type: string
+          enum:
+            - landlord
+            - tenant
+        status:
+          type: string
+          enum:
+            - active
+            - disabled
+        activationRequired:
+          type: boolean
+        message:
+          type: string
+          minLength: 1
+      required:
+        - userId
+        - role
+        - status
+        - activationRequired
+        - message
+      additionalProperties: false
+    ForgotPassword:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          pattern: ^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+      required:
+        - email
+      additionalProperties: false
+    ForgotPasswordResult:
+      type: object
+      properties:
+        accepted:
+          type: boolean
+          const: true
+        message:
+          type: string
+          minLength: 1
+      required:
+        - accepted
+        - message
       additionalProperties: false
     CreateUser:
       anyOf:

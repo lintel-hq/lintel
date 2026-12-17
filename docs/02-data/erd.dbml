@@ -396,7 +396,7 @@ Table app_user {
   email citext [unique, not null]
   password_hash text [not null]
   role text [not null, note: 'CHECK landlord/admin/tenant']
-  tenant_id bigint [ref: > tenant.tenant_id, note: 'CHECK role=tenant iff set']
+  tenant_id bigint [ref: > tenant.tenant_id, note: 'CHECK non-tenant NULL; active tenant NOT NULL; disabled tenant nullable (mig 029)']
   status text [not null, default: 'active', note: 'CHECK active/disabled']
   failed_login_count int [not null, default: 0]
   locked_until timestamptz
@@ -405,6 +405,7 @@ Table app_user {
   reset_expires_at timestamptz
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
+  full_name text [note: 'CHECK NULL or non-blank (mig 029)']
 }
 Table user_property_access {
   user_id uuid [not null, ref: > app_user.id]

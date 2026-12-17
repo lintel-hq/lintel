@@ -2,6 +2,7 @@
 // Values are validated once at start; secrets are never logged or echoed.
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
+import type { MailConfig } from './mailer.ts';
 
 export interface AppConfig {
   databaseUrl: string;
@@ -16,6 +17,8 @@ export interface AppConfig {
   webRoot?: string | null;
   /** Private evidence directory (EVIDENCE_ROOT, SR-29). Required in production; never inside APP_WEB_ROOT. */
   evidenceRoot?: string | null;
+  /** Optional SMTP email transport configuration for BE-L8 password recovery. */
+  mail?: MailConfig;
 }
 
 export class ConfigError extends Error {}
@@ -102,6 +105,25 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     throw new ConfigError('Production EVIDENCE_ROOT is required');
   }
   const evidenceRoot = rawEvidence === null ? null : assertPrivateEvidenceRoot(rawEvidence, webRoot);
+  const smtpHost = env.SMTP_HOST?.trim() || null;
+  const smtpPort = Number(env.SMTP_PORT ?? '587');
+  if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+    throw new ConfigError('SMTP_PORT must be a TCP port');
+  }
+  const smtpSecure = env.SMTP_SECURE === 'true' || smtpPort === 465;
+  const resetPath = (env.PASSWORD_RESET_PATH?.trim() || '/forgot-password');
+  if (!resetPath.startsWith('/') || resetPath.startsWith('//')) {
+    throw new ConfigError('PASSWORD_RESET_PATH must be a relative path starting with /');
+  }
+  const mail: MailConfig = {
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser: env.SMTP_USER?.trim() || null,
+    smtpPass: env.SMTP_PASS || null,
+    mailFrom: env.MAIL_FROM?.trim() || null,
+    resetPath,
+  };
   return {
     databaseUrl: env.DATABASE_URL as string,
     sessionSecret: Buffer.from(secret, 'hex'),
@@ -112,5 +134,6 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     appHost: host,
     webRoot,
     evidenceRoot,
+    mail,
   };
 }
