@@ -12,15 +12,17 @@ import { QueryState } from '../components/ui/Notice';
 // creditBalanceCentavos as "Unused credit", "None" at zero.
 // Both screens are read-only (D1); scope is the server's, an out-of-scope
 // code is its 404.
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import type { ApiProblem } from '../api/client';
 import { useInspections, useProperties, useStayBills, useTenancies, useTenancy, type StayFilter } from '../api/queries';
 import type { Tenancy } from '../api/types';
 import { BillStatus } from '../components/BillStatus';
 import { SpaceLink } from '../components/SpaceLink';
-import { DateText, EmptyState, Loading, Money, Panel, ProblemNotice, RowList, Select, TabBody, Table, TabList, Tabs, Td, Th, Tr } from '../components/ui';
+import { AssignStayDialog, CloseStayDialog, TransferStayDialog } from '../components/StayDialogs';
+import { Button, DateText, EmptyState, Loading, Money, Panel, ProblemNotice, RowList, Select, TabBody, Table, TabList, Tabs, Td, Th, Tr } from '../components/ui';
 import { INSPECTION_KIND } from '../lib/care';
+import { downloadCsv } from '../lib/csv';
 import { formatDate, formatDayOf, plural } from '../lib/format';
 import { useNarrow } from '../lib/media';
 import { PageHeader } from '../shell/PageHeader';
@@ -64,6 +66,7 @@ function filterFrom(params: URLSearchParams): StayFilter {
 
 export function StaysPage() {
   const [params, setParams] = useSearchParams();
+  const [assignOpen, setAssignOpen] = useState(false);
   const narrow = useNarrow();
   const propertyCode = params.get('propertyCode') ?? undefined;
   const filter = filterFrom(params);
@@ -89,7 +92,33 @@ export function StaysPage() {
 
   return (
     <>
-      <PageHeader title="Stays" summary={summary} />
+      <PageHeader
+        title="Stays"
+        summary={summary}
+        actions={
+          <>
+            {list.length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  downloadCsv(
+                    `lintel-stays-${filter}.csv`,
+                    ['Tenancy Code', 'Tenant', 'Property', 'Space', 'Move-in', 'Move-out', 'Status'],
+                    list.map(s => [s.tenancyCode, s.tenantName, s.propertyCode, spaceText(s.space), s.moveIn, s.moveOut ?? s.expectedMoveOut ?? '', STATUS[s.status]]),
+                  )
+                }
+              >
+                Export CSV
+              </Button>
+            ) : null}
+            <Button type="button" variant="primary" onClick={() => setAssignOpen(true)}>
+              Assign tenant
+            </Button>
+          </>
+        }
+      />
+      <AssignStayDialog open={assignOpen} onOpenChange={setAssignOpen} />
       <div className="mb-16 w-full md:w-[320px]">
         <Select
           label="Property"
@@ -196,6 +225,8 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 export function StayDetailPage() {
   const { tenancyCode = '' } = useParams();
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
   const stay = useTenancy(tenancyCode);
   const ready = !!stay.data;
   const bills = useStayBills(tenancyCode, ready);
@@ -238,7 +269,25 @@ export function StayDetailPage() {
 
   return (
     <>
-      <PageHeader title={t.tenancyCode} crumbs={crumbs} summary={summary} />
+      <PageHeader
+        title={t.tenancyCode}
+        crumbs={crumbs}
+        summary={summary}
+        actions={
+          t.status === 'active' ? (
+            <>
+              <Button type="button" variant="secondary" onClick={() => setTransferOpen(true)}>
+                Transfer stay
+              </Button>
+              <Button type="button" variant="danger" onClick={() => setCloseOpen(true)}>
+                Close stay
+              </Button>
+            </>
+          ) : null
+        }
+      />
+      <TransferStayDialog tenancyCode={t.tenancyCode} tenantName={t.tenantName} open={transferOpen} onOpenChange={setTransferOpen} />
+      <CloseStayDialog tenancyCode={t.tenancyCode} tenantName={t.tenantName} open={closeOpen} onOpenChange={setCloseOpen} />
       {/* Side by side from xl only: at 1024 the bill table needs the full width. */}
       <div className="grid grid-cols-1 gap-24 xl:grid-cols-12">
         <section aria-label="Stay details" className="xl:col-span-4">

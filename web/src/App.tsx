@@ -10,7 +10,9 @@ import { AppShell } from './shell/AppShell';
 import { homeFor } from './shell/nav';
 
 const AccountPage = lazy(() => import('./pages/Account').then(m => ({ default: m.AccountPage })));
+const AdminAccessPage = lazy(() => import('./pages/AdminAccess').then(m => ({ default: m.AdminAccessPage })));
 const BillDetailPage = lazy(() => import('./pages/BillDetail').then(m => ({ default: m.BillDetailPage })));
+const BillingRunsPage = lazy(() => import('./pages/BillingRuns').then(m => ({ default: m.BillingRunsPage })));
 const BillsPage = lazy(() => import('./pages/Bills').then(m => ({ default: m.BillsPage })));
 const DashboardPage = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.DashboardPage })));
 const StayDetailPage = lazy(() => import('./pages/Stays').then(m => ({ default: m.StayDetailPage })));
@@ -28,7 +30,9 @@ const PropertiesPage = lazy(() => import('./pages/Properties').then(m => ({ defa
 const ReceiptPrintPage = lazy(() => import('./pages/Print').then(m => ({ default: m.ReceiptPrintPage })));
 const StatementPrintPage = lazy(() => import('./pages/Print').then(m => ({ default: m.StatementPrintPage })));
 const PropertyDetailPage = lazy(() => import('./pages/PropertyDetail').then(m => ({ default: m.PropertyDetailPage })));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword').then(m => ({ default: m.ForgotPassword })));
 const SignIn = lazy(() => import('./pages/SignIn').then(m => ({ default: m.SignIn })));
+const SignUp = lazy(() => import('./pages/SignUp').then(m => ({ default: m.SignUp })));
 const StatementDetailPage = lazy(() => import('./pages/Statements').then(m => ({ default: m.StatementDetailPage })));
 const StatementsPage = lazy(() => import('./pages/Statements').then(m => ({ default: m.StatementsPage })));
 const UnitDetailPage = lazy(() => import('./pages/UnitDetail').then(m => ({ default: m.UnitDetailPage })));
@@ -89,6 +93,8 @@ const STAFF: Role[] = ['admin', 'landlord'];
 
 export const appRoutes: RouteObject[] = [
   { path: '/sign-in', element: page(<SignIn />), errorElement: <RouteErrorPage standalone /> },
+  { path: '/sign-up', element: page(<SignUp />), errorElement: <RouteErrorPage standalone /> },
+  { path: '/forgot-password', element: page(<ForgotPassword />), errorElement: <RouteErrorPage standalone /> },
   {
     element: <RequireSession bare />,
     errorElement: <RouteErrorPage standalone />,
@@ -130,6 +136,8 @@ export const appRoutes: RouteObject[] = [
               { path: 'occupancy', element: page(<OccupancyPage />) },
               { path: 'bills', element: page(<BillsPage />) },
               { path: 'bills/:billNumber', element: page(<BillDetailPage />) },
+              { path: 'billing-runs', element: page(<BillingRunsPage />) },
+              { path: 'admin', element: page(<AdminAccessPage />) },
               { path: 'stays', element: page(<StaysPage />) },
               { path: 'stays/:tenancyCode', element: page(<StayDetailPage />) },
               { path: 'stays/:tenancyCode/deposit', element: page(<DepositPage />) },

@@ -10,7 +10,8 @@ import { Link, useSearchParams } from 'react-router';
 import { useBills, useProperty, type BillFilter as Status } from '../api/queries';
 import { BillStatus } from '../components/BillStatus';
 import { CodeText } from '../components/CodeText';
-import { DateText, EmptyState, Money, Panel, TabBody, Table, TabList, Tabs, Td, Th, Tr } from '../components/ui';
+import { Button, DateText, EmptyState, Money, Panel, TabBody, Table, TabList, Tabs, Td, Th, Tr } from '../components/ui';
+import { downloadCsv } from '../lib/csv';
 import { formatCentavos, plural } from '../lib/format';
 import { useNarrow } from '../lib/media';
 import { PageHeader } from '../shell/PageHeader';
@@ -50,7 +51,39 @@ export function BillsPage() {
       <PageHeader
         title="Bills"
         summary={summary}
-        actions={propertyCode ? <Link to={status === 'all' ? '/bills' : status === 'pastDue' ? '/bills?pastDue=true' : `/bills?status=${status}`} className="lt-link">Show every property</Link> : null}
+        actions={
+          <>
+            {propertyCode ? (
+              <Link to={status === 'all' ? '/bills' : status === 'pastDue' ? '/bills?pastDue=true' : `/bills?status=${status}`} className="lt-link">
+                Show every property
+              </Link>
+            ) : null}
+            {list.length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  downloadCsv(
+                    `lintel-bills-${status}.csv`,
+                    ['Bill Number', 'Tenant', 'Tenancy', 'Kind', 'Due Date', 'Billed (PHP)', 'Balance (PHP)', 'Status'],
+                    list.map(b => [
+                      b.billNumber,
+                      b.tenantName,
+                      b.tenancyCode,
+                      b.kind,
+                      b.dueDate,
+                      (b.billedCentavos / 100).toFixed(2),
+                      (b.balanceCentavos / 100).toFixed(2),
+                      b.status,
+                    ]),
+                  )
+                }
+              >
+                Export CSV
+              </Button>
+            ) : null}
+          </>
+        }
       />
       {status !== 'all' || propertyCode ? <Link to="/bills" className="lt-link mb-12 inline-block">Clear filters</Link> : null}
       <p className="mb-12 text-sm text-ink-2">Past due includes partly paid bills. Past due, no payments shows overdue bills with nothing paid or applied. Bills with a balance appear first, earliest due first.</p>

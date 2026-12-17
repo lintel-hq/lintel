@@ -19,9 +19,15 @@ export function ProblemNotice({ problem, action, copy, fix }: { problem: ApiProb
 
 export function Loading({ label }: { label: string }) {
   return (
-    <p role="status" className="px-16 py-24 text-md text-ink-2">
-      {label}
-    </p>
+    <div role="status" className="flex flex-col gap-12 px-20 py-24">
+      <span className="text-sm text-ink-2">{label}</span>
+      <div className="flex flex-col gap-10" aria-hidden>
+        <div className="h-14 w-1/3 animate-pulse rounded-control bg-plaster" />
+        <div className="h-36 w-full animate-pulse rounded-control bg-plaster/80" />
+        <div className="h-36 w-full animate-pulse rounded-control bg-plaster/65" />
+        <div className="h-36 w-4/5 animate-pulse rounded-control bg-plaster/50" />
+      </div>
+    </div>
   );
 }
 
