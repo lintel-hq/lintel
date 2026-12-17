@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 import { api, newIdempotencyKey, type ApiProblem } from '../api/client';
 import type { Schemas } from '../api/types';
-import { Button, Dialog, DialogContent, Form, ProblemNotice, Select, TextField, useToasts } from './ui';
+import { Button, Checkbox, Dialog, DialogContent, Form, ProblemNotice, Select, TextField, useToasts } from './ui';
 
 type SpaceKind = 'bed' | 'room' | 'unit';
 
@@ -15,6 +15,12 @@ function buildSpaceRef(kind: SpaceKind, code: string): Schemas['SpaceRef'] {
 export function AssignStayDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   const keyRef = useRef(newIdempotencyKey());
+  const tenantKeyRef = useRef(newIdempotencyKey());
+  const [registerNewTenant, setRegisterNewTenant] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [registrationPropertyCode, setRegistrationPropertyCode] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
   const [tenancyCode, setTenancyCode] = useState('');
   const [tenantCode, setTenantCode] = useState('');
   const [rateCode, setRateCode] = useState('');
@@ -25,16 +31,27 @@ export function AssignStayDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [depositPesos, setDepositPesos] = useState('0');
   const [error, setError] = useState('');
 
-  const create = useMutation<Schemas['MutationResult'], ApiProblem, Schemas['CreateTenancy']>({
-    mutationFn: body => api.post('/v1/tenancies', 'MutationResult', body, keyRef.current),
+  const create = useMutation<Schemas['MutationResult'], ApiProblem, { tenant?: Schemas['CreateTenant']; tenancy: Schemas['CreateTenancy'] }>({
+    mutationFn: async ({ tenant, tenancy }) => {
+      if (tenant) {
+        await api.post('/v1/tenants', 'MutationResult', tenant, tenantKeyRef.current);
+      }
+      return api.post('/v1/tenancies', 'MutationResult', tenancy, keyRef.current);
+    },
     onSuccess: async () => {
       keyRef.current = newIdempotencyKey();
+      tenantKeyRef.current = newIdempotencyKey();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['tenancies'] }),
         qc.invalidateQueries({ queryKey: ['occupancy'] }),
         qc.invalidateQueries({ queryKey: ['dashboard'] }),
       ]);
       useToasts.getState().push(`Stay ${tenancyCode.trim()} assigned.`);
+      setRegisterNewTenant(false);
+      setFullName('');
+      setRegistrationPropertyCode('');
+      setContactEmail('');
+      setContactPhone('');
       setTenancyCode('');
       setTenantCode('');
       setRateCode('');
@@ -52,26 +69,56 @@ export function AssignStayDialog({ open, onOpenChange }: { open: boolean; onOpen
       setError('Enter tenancy code, tenant code, rate code, space code, move-in date and a valid deposit.');
       return;
     }
+    if (registerNewTenant && (!fullName.trim() || !registrationPropertyCode.trim())) {
+      setError('Enter the new tenant full name and registration property code.');
+      return;
+    }
     setError('');
     create.mutate({
-      tenancyCode: tenancyCode.trim(),
-      tenantCode: tenantCode.trim(),
-      rateCode: rateCode.trim(),
-      space: buildSpaceRef(spaceKind, spaceCode.trim()),
-      moveIn,
-      ...(expectedMoveOut ? { expectedMoveOut } : {}),
-      depositAmountCentavos: deposit,
-      currency: 'PHP',
+      ...(registerNewTenant
+        ? {
+            tenant: {
+              tenantCode: tenantCode.trim(),
+              registrationPropertyCode: registrationPropertyCode.trim(),
+              fullName: fullName.trim(),
+              ...(contactEmail.trim() ? { contactEmail: contactEmail.trim() } : {}),
+              ...(contactPhone.trim() ? { contactPhone: contactPhone.trim() } : {}),
+            },
+          }
+        : {}),
+      tenancy: {
+        tenancyCode: tenancyCode.trim(),
+        tenantCode: tenantCode.trim(),
+        rateCode: rateCode.trim(),
+        space: buildSpaceRef(spaceKind, spaceCode.trim()),
+        moveIn,
+        ...(expectedMoveOut ? { expectedMoveOut } : {}),
+        depositAmountCentavos: deposit,
+        currency: 'PHP',
+      },
     });
   }
 
   return (
-    <Dialog open={open} onOpenChange={v => { if (!v) { create.reset(); keyRef.current = newIdempotencyKey(); } onOpenChange(v); }}>
+    <Dialog open={open} onOpenChange={v => { if (!v) { create.reset(); keyRef.current = newIdempotencyKey(); tenantKeyRef.current = newIdempotencyKey(); } onOpenChange(v); }}>
       {open ? (
         <DialogContent title="Assign new tenant" description="Create a new stay for a bed, room or whole unit.">
           <Form onSubmit={submit} className="flex flex-col gap-14" noValidate>
             {create.error ? <ProblemNotice problem={create.error} /> : null}
             {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
+            <Checkbox
+              label="Register a new tenant record first (POST /v1/tenants)"
+              checked={registerNewTenant}
+              onChange={setRegisterNewTenant}
+            />
+            {registerNewTenant ? (
+              <div className="flex flex-col gap-12 rounded-control border border-concrete/70 bg-plaster/45 p-12">
+                <TextField label="Tenant full name" required value={fullName} onChange={e => setFullName(e.target.value)} />
+                <TextField label="Registration property code" placeholder="e.g. PROP-001" required value={registrationPropertyCode} onChange={e => setRegistrationPropertyCode(e.target.value)} />
+                <TextField label="Contact email (optional)" type="email" value={contactEmail} onChange={e => setContactEmail(e.target.value)} />
+                <TextField label="Contact phone (optional)" value={contactPhone} onChange={e => setContactPhone(e.target.value)} />
+              </div>
+            ) : null}
             <TextField label="Tenancy code" placeholder="e.g. TEN-1205-10" required value={tenancyCode} onChange={e => setTenancyCode(e.target.value)} />
             <TextField label="Tenant code" placeholder="e.g. T-0001" required value={tenantCode} onChange={e => setTenantCode(e.target.value)} />
             <TextField label="Rate code" placeholder="e.g. RATE-BED-STD" required value={rateCode} onChange={e => setRateCode(e.target.value)} />
