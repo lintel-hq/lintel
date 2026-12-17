@@ -1,95 +1,247 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Button, Dialog, DialogContent, Form, Panel, Select, TabBody, Table, TabList, Tabs, Td, TextField, Th, Tr, useToasts } from '../components/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { api, newIdempotencyKey, type ApiProblem } from '../api/client';
+import type { Schemas } from '../api/types';
+import { Button, Dialog, DialogContent, EmptyState, Form, Loading, Panel, ProblemNotice, Select, TabBody, Table, TabList, Tabs, Td, TextField, Th, Tr, useToasts } from '../components/ui';
+import { formatDateTime } from '../lib/format';
 import { PageHeader } from '../shell/PageHeader';
 
-interface UserRow {
-  email: string;
-  fullName: string;
-  role: 'admin' | 'landlord' | 'tenant';
-  grant: string;
-  status: 'Active' | 'Locked';
-}
+type UserRow = Schemas['User'];
+type Role = Schemas['Role'];
 
-interface AuditRow {
-  id: string;
-  at: string;
-  actor: string;
-  action: string;
-  target: string;
-  detail: string;
-}
-
-const INITIAL_USERS: UserRow[] = [
-  { email: 'admin@lintel.example.test', fullName: 'Carl Kristian Ortiz', role: 'admin', grant: 'All properties', status: 'Active' },
-  { email: 'demo.landlord@example.test', fullName: 'Narra Residences Landlord', role: 'landlord', grant: 'PROP-DEMO-01', status: 'Active' },
-  { email: 'maria.santos@example.test', fullName: 'Maria Santos', role: 'tenant', grant: 'TEN-DEMO-07', status: 'Active' },
-];
-
-const INITIAL_AUDIT: AuditRow[] = [
-  { id: 'AUD-1042', at: '2026-10-21 14:22', actor: 'demo.landlord@example.test', action: 'PAYMENT_POST', target: 'BILL-2026-09-TEN-DEMO-07', detail: 'Recorded GCash payment' },
-  { id: 'AUD-1041', at: '2026-10-21 11:05', actor: 'admin@lintel.example.test', action: 'BILLING_RUN_POST', target: 'CYC-2026-09', detail: 'Posted 8 regular bills for PROP-DEMO-01' },
-  { id: 'AUD-1040', at: '2026-10-20 17:48', actor: 'demo.landlord@example.test', action: 'INSPECTION_PERFORM', target: 'INSP-DEMO-01', detail: 'Completed move-in condition checklist' },
-];
-
-export function AdminAccessPage() {
-  const [tab, setTab] = useState<'users' | 'audit'>('users');
-  const [users, setUsers] = useState<UserRow[]>(INITIAL_USERS);
-  const [audit, setAudit] = useState<AuditRow[]>(INITIAL_AUDIT);
-  const [auditFilter, setAuditFilter] = useState('');
-  const [createOpen, setCreateOpen] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<'admin' | 'landlord' | 'tenant'>('landlord');
-  const [grant, setGrant] = useState('PROP-DEMO-01');
+function GrantsDialog({ user, open, onOpenChange }: { user: UserRow | null; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const qc = useQueryClient();
+  const [propertyCode, setPropertyCode] = useState('');
   const [error, setError] = useState('');
+  const grantKey = useRef(newIdempotencyKey());
+  const revokeKey = useRef(newIdempotencyKey());
 
-  const filteredAudit = useMemo(() => {
-    const q = auditFilter.trim().toLowerCase();
-    if (!q) return audit;
-    return audit.filter(
-      a => a.actor.toLowerCase().includes(q) || a.action.toLowerCase().includes(q) || a.target.toLowerCase().includes(q) || a.detail.toLowerCase().includes(q),
-    );
-  }, [audit, auditFilter]);
+  const grantsQuery = useQuery<Schemas['PropertyGrantPage'], ApiProblem>({
+    queryKey: ['user-grants', user?.id],
+    queryFn: () => api.get(`/v1/auth/users/${encodeURIComponent(user!.id)}/property-grants`, 'PropertyGrantPage', { page: 1, limit: 100 }),
+    enabled: open && !!user,
+  });
 
-  function submitUser(event: FormEvent) {
+  const addGrant = useMutation<Schemas['MutationResult'], ApiProblem, { propertyCode: string }>({
+    mutationFn: body => api.post(`/v1/auth/users/${encodeURIComponent(user!.id)}/property-grants`, 'MutationResult', body, grantKey.current),
+    onSuccess: async (_res, vars) => {
+      grantKey.current = newIdempotencyKey();
+      await qc.invalidateQueries({ queryKey: ['user-grants', user?.id] });
+      useToasts.getState().push(`Granted ${vars.propertyCode} to ${user?.email}.`);
+      setPropertyCode('');
+    },
+  });
+
+  const revokeGrant = useMutation<Schemas['MutationResult'], ApiProblem, string>({
+    mutationFn: code => api.delete(`/v1/auth/users/${encodeURIComponent(user!.id)}/property-grants/${encodeURIComponent(code)}`, 'MutationResult', revokeKey.current),
+    onSuccess: async (_res, code) => {
+      revokeKey.current = newIdempotencyKey();
+      await qc.invalidateQueries({ queryKey: ['user-grants', user?.id] });
+      useToasts.getState().push(`Revoked ${code} from ${user?.email}.`);
+    },
+  });
+
+  function submitGrant(event: FormEvent) {
     event.preventDefault();
-    if (!fullName.trim() || !email.trim()) {
-      setError('Enter both full name and email.');
+    if (!propertyCode.trim()) {
+      setError('Enter a property code.');
       return;
     }
     setError('');
-    const nextUser: UserRow = {
-      fullName: fullName.trim(),
-      email: email.trim(),
-      role,
-      grant: role === 'admin' ? 'All properties' : grant.trim() || 'PROP-DEMO-01',
-      status: 'Active',
-    };
-    setUsers(prev => [nextUser, ...prev]);
-    setAudit(prev => [
-      {
-        id: `AUD-${1043 + prev.length}`,
-        at: new Date().toISOString().slice(0, 16).replace('T', ' '),
-        actor: 'current-admin',
-        action: 'USER_PROVISION',
-        target: nextUser.email,
-        detail: `Provisioned ${nextUser.role} account (${nextUser.grant})`,
-      },
-      ...prev,
-    ]);
-    useToasts.getState().push(`Account provisioned for ${nextUser.email} (frontend preview).`);
-    setFullName('');
-    setEmail('');
-    setCreateOpen(false);
+    addGrant.mutate({ propertyCode: propertyCode.trim() });
+  }
+
+  const grants = grantsQuery.data?.items ?? [];
+
+  return (
+    <Dialog open={open} onOpenChange={v => { if (!v) { addGrant.reset(); revokeGrant.reset(); } onOpenChange(v); }}>
+      {open && user ? (
+        <DialogContent title={`Property grants for ${user.email}`} description="Granting or revoking property access revokes the user's live sessions.">
+          <div className="flex flex-col gap-16">
+            {grantsQuery.error ? <ProblemNotice problem={grantsQuery.error} /> : null}
+            {addGrant.error ? <ProblemNotice problem={addGrant.error} /> : null}
+            {revokeGrant.error ? <ProblemNotice problem={revokeGrant.error} /> : null}
+            {grantsQuery.isPending ? <Loading label="Loading property grants" /> : null}
+            {grantsQuery.data ? (
+              grants.length === 0 ? (
+                <p className="text-sm text-ink-2">No property grants assigned yet.</p>
+              ) : (
+                <ul className="divide-y divide-concrete/60 rounded-control border border-concrete/70">
+                  {grants.map(g => (
+                    <li key={g.propertyCode} className="flex items-center justify-between gap-12 px-14 py-10">
+                      <div>
+                        <p className="text-sm font-strong text-ink">{g.propertyCode}</p>
+                        <p className="text-xs text-ink-2">Granted {formatDateTime(g.grantedAt)}</p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="quiet"
+                        loading={revokeGrant.isPending}
+                        onClick={() => {
+                          revokeKey.current = newIdempotencyKey();
+                          revokeGrant.mutate(g.propertyCode);
+                        }}
+                      >
+                        Revoke
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+            <Form onSubmit={submitGrant} className="flex flex-col gap-12 border-t border-concrete/60 pt-16" noValidate>
+              {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
+              <TextField label="Add property code" placeholder="e.g. PROP-001" value={propertyCode} onChange={e => setPropertyCode(e.target.value)} />
+              <div className="flex justify-end gap-8">
+                <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>Close</Button>
+                <Button type="submit" variant="primary" loading={addGrant.isPending} loadingLabel="Granting">Grant property</Button>
+              </div>
+            </Form>
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+export function AdminAccessPage() {
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<'users' | 'audit'>('users');
+  const [userPage, setUserPage] = useState(1);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<Role>('landlord');
+  const [tenantCode, setTenantCode] = useState('');
+  const [formError, setFormError] = useState('');
+
+  const [editUser, setEditUser] = useState<UserRow | null>(null);
+  const [editRole, setEditRole] = useState<Role>('tenant');
+  const [editStatus, setEditStatus] = useState<'active' | 'disabled'>('active');
+  const [editTenantCode, setEditTenantCode] = useState('');
+  const [editError, setEditError] = useState('');
+  const patchKey = useRef(newIdempotencyKey());
+
+  const [grantsUser, setGrantsUser] = useState<UserRow | null>(null);
+
+  const [auditPage, setAuditPage] = useState(1);
+  const [actorId, setActorId] = useState('');
+  const [auditSearch, setAuditSearch] = useState('');
+
+  const usersQuery = useQuery<Schemas['UserPage'], ApiProblem>({
+    queryKey: ['admin-users', userPage],
+    queryFn: () => api.get('/v1/auth/users', 'UserPage', { page: userPage, limit: 20 }),
+  });
+
+  const auditQuery = useQuery<Schemas['AuditEntryPage'], ApiProblem>({
+    queryKey: ['admin-audit', auditPage, actorId],
+    queryFn: () =>
+      api.get('/v1/audit-log', 'AuditEntryPage', {
+        page: auditPage,
+        limit: 20,
+        ...(actorId.trim() ? { actorId: actorId.trim() } : {}),
+      }),
+    enabled: tab === 'audit',
+  });
+
+  const createUser = useMutation<Schemas['MutationResult'], ApiProblem, Record<string, unknown>>({
+    mutationFn: body => api.post('/v1/auth/users', 'MutationResult', body),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['admin-users'] });
+      useToasts.getState().push(`Account provisioned for ${email.trim()}.`);
+      setEmail('');
+      setPassword('');
+      setTenantCode('');
+      setCreateOpen(false);
+    },
+  });
+
+  const patchUser = useMutation<Schemas['MutationResult'], ApiProblem, { id: string; body: Record<string, unknown> }>({
+    mutationFn: ({ id, body }) => api.patch(`/v1/auth/users/${encodeURIComponent(id)}`, 'MutationResult', body, patchKey.current),
+    onSuccess: async () => {
+      patchKey.current = newIdempotencyKey();
+      await qc.invalidateQueries({ queryKey: ['admin-users'] });
+      useToasts.getState().push(`Updated account ${editUser?.email}.`);
+      setEditUser(null);
+    },
+  });
+
+  const users = usersQuery.data?.items ?? [];
+  const totalUsers = usersQuery.data?.total ?? 0;
+
+  const auditItems = auditQuery.data?.items ?? [];
+  const totalAudit = auditQuery.data?.total ?? 0;
+  const filteredAudit = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return auditItems;
+    return auditItems.filter(
+      a =>
+        a.action.toLowerCase().includes(q) ||
+        (a.actorId ?? '').toLowerCase().includes(q) ||
+        (a.targetCode ?? '').toLowerCase().includes(q) ||
+        (a.propertyCode ?? '').toLowerCase().includes(q),
+    );
+  }, [auditItems, auditSearch]);
+
+  function submitCreate(event: FormEvent) {
+    event.preventDefault();
+    if (!email.trim() || password.length < 12) {
+      setFormError('Enter a valid email and a password of at least 12 characters.');
+      return;
+    }
+    if (role === 'tenant' && !tenantCode.trim()) {
+      setFormError('Tenant accounts require a tenant code.');
+      return;
+    }
+    setFormError('');
+    const body =
+      role === 'tenant'
+        ? { email: email.trim(), password, role, tenantCode: tenantCode.trim() }
+        : { email: email.trim(), password, role };
+    createUser.mutate(body);
+  }
+
+  function openEdit(u: UserRow) {
+    setEditUser(u);
+    setEditRole(u.role);
+    setEditStatus(u.status);
+    setEditTenantCode(u.tenantCode ?? '');
+    setEditError('');
+    patchUser.reset();
+    patchKey.current = newIdempotencyKey();
+  }
+
+  function submitEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!editUser) return;
+    if (editRole === 'tenant' && !editTenantCode.trim()) {
+      setEditError('Linking or activating a tenant account requires a tenant code.');
+      return;
+    }
+    setEditError('');
+    const body =
+      editRole === 'tenant'
+        ? { role: editRole, tenantCode: editTenantCode.trim(), status: editStatus }
+        : { role: editRole, status: editStatus };
+    patchUser.mutate({ id: editUser.id, body });
   }
 
   return (
     <>
       <PageHeader
         title="Users and audit"
-        summary="Provision staff and tenant accounts, manage property grants and review the append-only audit trail."
+        summary="Provision accounts, link and activate tenants, manage property grants and inspect the audit trail."
         actions={
-          <Button type="button" variant="primary" onClick={() => { setError(''); setCreateOpen(true); }}>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => {
+              setFormError('');
+              createUser.reset();
+              setCreateOpen(true);
+            }}
+          >
             Provision account
           </Button>
         }
@@ -105,77 +257,146 @@ export function AdminAccessPage() {
         />
 
         <TabBody value="users">
-          <Panel title="Accounts" flush>
-            <Table caption="Provisioned accounts">
-              <thead>
-                <tr>
-                  <Th>Name</Th>
-                  <Th>Email</Th>
-                  <Th>Role</Th>
-                  <Th>Scope / Grant</Th>
-                  <Th>Status</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map(u => (
-                  <Tr key={u.email} interactive>
-                    <Td className="font-strong">{u.fullName}</Td>
-                    <Td>{u.email}</Td>
-                    <Td className="capitalize">{u.role}</Td>
-                    <Td>{u.grant}</Td>
-                    <Td className="font-label text-sage-ink">{u.status}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </Panel>
+          {usersQuery.error ? <ProblemNotice problem={usersQuery.error} /> : null}
+          {usersQuery.isPending ? <Loading label="Loading users" /> : null}
+          {usersQuery.data ? (
+            <Panel title={`Accounts (${totalUsers})`} flush>
+              {users.length === 0 ? (
+                <EmptyState title="No accounts found" body="Provisioned accounts appear here." />
+              ) : (
+                <>
+                  <Table caption="Provisioned accounts">
+                    <thead>
+                      <tr>
+                        <Th>Email</Th>
+                        <Th>Role</Th>
+                        <Th>Tenant code</Th>
+                        <Th>Status</Th>
+                        <Th>Created</Th>
+                        <Th numeric>Actions</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.map(u => (
+                        <Tr key={u.id} interactive>
+                          <Td className="font-strong">{u.email}</Td>
+                          <Td className="capitalize">{u.role}</Td>
+                          <Td>{u.tenantCode ?? <span className="text-ink-2">None</span>}</Td>
+                          <Td className={u.status === 'active' ? 'font-label text-sage-ink' : 'font-label text-amber-ink'}>
+                            {u.status === 'active' ? 'Active' : 'Disabled'}
+                          </Td>
+                          <Td className="whitespace-nowrap">{formatDateTime(u.createdAt)}</Td>
+                          <Td numeric>
+                            <div className="flex justify-end gap-6">
+                              {u.role === 'landlord' ? (
+                                <Button type="button" variant="secondary" onClick={() => setGrantsUser(u)}>
+                                  Grants
+                                </Button>
+                              ) : null}
+                              <Button type="button" variant="quiet" onClick={() => openEdit(u)}>
+                                Edit
+                              </Button>
+                            </div>
+                          </Td>
+                        </Tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                  {totalUsers > 20 ? (
+                    <div className="flex items-center justify-between border-t border-concrete/60 px-20 py-12 text-sm">
+                      <span className="text-ink-2">Page {userPage}</span>
+                      <div className="flex gap-8">
+                        <Button type="button" variant="secondary" disabled={userPage <= 1} onClick={() => setUserPage(p => Math.max(1, p - 1))}>
+                          Previous
+                        </Button>
+                        <Button type="button" variant="secondary" disabled={userPage * 20 >= totalUsers} onClick={() => setUserPage(p => p + 1)}>
+                          Next
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </Panel>
+          ) : null}
         </TabBody>
 
         <TabBody value="audit">
-          <div className="mb-16 max-w-[360px]">
+          <div className="mb-16 grid grid-cols-1 gap-12 md:grid-cols-2">
             <TextField
-              label="Filter audit trail"
-              placeholder="Search actor, action or target"
-              value={auditFilter}
-              onChange={e => setAuditFilter(e.target.value)}
+              label="Filter by actor UUID (server)"
+              placeholder="Optional actor UUID"
+              value={actorId}
+              onChange={e => {
+                setActorId(e.target.value);
+                setAuditPage(1);
+              }}
+            />
+            <TextField
+              label="Quick search current page"
+              placeholder="Search action, target or property"
+              value={auditSearch}
+              onChange={e => setAuditSearch(e.target.value)}
             />
           </div>
-          <Panel title="Audit trail" flush>
-            <Table caption="Audit trail">
-              <thead>
-                <tr>
-                  <Th>ID</Th>
-                  <Th>Time</Th>
-                  <Th>Actor</Th>
-                  <Th>Action</Th>
-                  <Th>Target</Th>
-                  <Th>Detail</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredAudit.map(a => (
-                  <Tr key={a.id} interactive>
-                    <Td className="font-strong">{a.id}</Td>
-                    <Td className="whitespace-nowrap">{a.at}</Td>
-                    <Td>{a.actor}</Td>
-                    <Td>{a.action}</Td>
-                    <Td>{a.target}</Td>
-                    <Td>{a.detail}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </Panel>
+          {auditQuery.error ? <ProblemNotice problem={auditQuery.error} /> : null}
+          {auditQuery.isPending ? <Loading label="Loading audit log" /> : null}
+          {auditQuery.data ? (
+            <Panel title={`Audit trail (${totalAudit})`} flush>
+              {filteredAudit.length === 0 ? (
+                <EmptyState title="No audit entries" body="Matching audit entries will appear here." />
+              ) : (
+                <>
+                  <Table caption="Audit trail">
+                    <thead>
+                      <tr>
+                        <Th>Time</Th>
+                        <Th>Action</Th>
+                        <Th>Actor</Th>
+                        <Th>Property</Th>
+                        <Th>Target</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredAudit.map((a, idx) => (
+                        <Tr key={`${a.createdAt}-${a.action}-${idx}`} interactive>
+                          <Td className="whitespace-nowrap">{formatDateTime(a.createdAt)}</Td>
+                          <Td className="font-strong">{a.action}</Td>
+                          <Td>{a.actorId ?? a.actorType}</Td>
+                          <Td>{a.propertyCode ?? <span className="text-ink-2">None</span>}</Td>
+                          <Td>{a.targetCode ?? a.targetType ?? <span className="text-ink-2">None</span>}</Td>
+                        </Tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                  <div className="flex items-center justify-between border-t border-concrete/60 px-20 py-12 text-sm">
+                    <span className="text-ink-2">
+                      Page {auditPage} of {Math.max(1, Math.ceil(totalAudit / 20))}
+                    </span>
+                    <div className="flex gap-8">
+                      <Button type="button" variant="secondary" disabled={auditPage <= 1} onClick={() => setAuditPage(p => Math.max(1, p - 1))}>
+                        Previous
+                      </Button>
+                      <Button type="button" variant="secondary" disabled={auditPage * 20 >= totalAudit} onClick={() => setAuditPage(p => p + 1)}>
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </Panel>
+          ) : null}
         </TabBody>
       </Tabs>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         {createOpen ? (
-          <DialogContent title="Provision account" description="Create an account and assign its role and property or stay scope.">
-            <Form onSubmit={submitUser} className="flex flex-col gap-16" noValidate>
-              {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
-              <TextField label="Full name" required value={fullName} onChange={e => setFullName(e.target.value)} />
+          <DialogContent title="Provision account" description="Create an active account with its role and optional tenant link.">
+            <Form onSubmit={submitCreate} className="flex flex-col gap-14" noValidate>
+              {createUser.error ? <ProblemNotice problem={createUser.error} /> : null}
+              {formError ? <p role="alert" className="text-sm font-strong text-danger">{formError}</p> : null}
               <TextField label="Email" type="email" required value={email} onChange={e => setEmail(e.target.value)} />
+              <TextField label="Temporary password" type="password" hint="At least 12 characters." required value={password} onChange={e => setPassword(e.target.value)} />
               <Select
                 label="Role"
                 value={role}
@@ -184,24 +405,61 @@ export function AdminAccessPage() {
                   { value: 'tenant', label: 'Tenant' },
                   { value: 'admin', label: 'Administrator' },
                 ]}
-                onChange={v => setRole(v as 'admin' | 'landlord' | 'tenant')}
+                onChange={v => setRole(v as Role)}
                 fullWidth
               />
-              {role !== 'admin' ? (
-                <TextField
-                  label={role === 'landlord' ? 'Property grant code' : 'Tenancy code'}
-                  value={grant}
-                  onChange={e => setGrant(e.target.value)}
-                />
+              {role === 'tenant' ? (
+                <TextField label="Tenant code" placeholder="e.g. T-0001" required value={tenantCode} onChange={e => setTenantCode(e.target.value)} />
               ) : null}
               <div className="flex justify-end gap-8 pt-8">
                 <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
-                <Button type="submit" variant="primary">Create account</Button>
+                <Button type="submit" variant="primary" loading={createUser.isPending} loadingLabel="Provisioning">Create account</Button>
               </div>
             </Form>
           </DialogContent>
         ) : null}
       </Dialog>
+
+      <Dialog open={!!editUser} onOpenChange={v => { if (!v) setEditUser(null); }}>
+        {editUser ? (
+          <DialogContent title={`Manage ${editUser.email}`} description="Update role, link a tenant code or activate/disable sign-in.">
+            <Form onSubmit={submitEdit} className="flex flex-col gap-14" noValidate>
+              {patchUser.error ? <ProblemNotice problem={patchUser.error} /> : null}
+              {editError ? <p role="alert" className="text-sm font-strong text-danger">{editError}</p> : null}
+              <Select
+                label="Role"
+                value={editRole}
+                options={[
+                  { value: 'tenant', label: 'Tenant' },
+                  { value: 'landlord', label: 'Landlord' },
+                  { value: 'admin', label: 'Administrator' },
+                ]}
+                onChange={v => setEditRole(v as Role)}
+                fullWidth
+              />
+              {editRole === 'tenant' ? (
+                <TextField label="Tenant code" placeholder="e.g. T-0001" required value={editTenantCode} onChange={e => setEditTenantCode(e.target.value)} />
+              ) : null}
+              <Select
+                label="Account status"
+                value={editStatus}
+                options={[
+                  { value: 'active', label: 'Active' },
+                  { value: 'disabled', label: 'Disabled' },
+                ]}
+                onChange={v => setEditStatus(v as 'active' | 'disabled')}
+                fullWidth
+              />
+              <div className="flex justify-end gap-8 pt-8">
+                <Button type="button" variant="secondary" onClick={() => setEditUser(null)}>Cancel</Button>
+                <Button type="submit" variant="primary" loading={patchUser.isPending} loadingLabel="Saving">Save changes</Button>
+              </div>
+            </Form>
+          </DialogContent>
+        ) : null}
+      </Dialog>
+
+      <GrantsDialog user={grantsUser} open={!!grantsUser} onOpenChange={v => { if (!v) setGrantsUser(null); }} />
     </>
   );
 }

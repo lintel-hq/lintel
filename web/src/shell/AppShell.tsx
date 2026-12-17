@@ -99,7 +99,7 @@ export function AppShell() {
               {me.user.role !== 'tenant' ? (
                 <>
                   <MenuItem onSelect={() => navigate('/billing-runs')}>Billing runs</MenuItem>
-                  <MenuItem onSelect={() => navigate('/admin')}>Users and audit</MenuItem>
+                  {me.user.role === 'admin' ? <MenuItem onSelect={() => navigate('/admin')}>Users and audit</MenuItem> : null}
                   <MenuSeparator />
                 </>
               ) : null}
