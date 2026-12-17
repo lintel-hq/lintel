@@ -1,7 +1,10 @@
+import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router';
+import { api, type ApiProblem } from '../api/client';
+import type { Schemas } from '../api/types';
 import { BrandMark } from '../components/BrandMark';
-import { Button, Select, TextField } from '../components/ui';
+import { Button, ProblemNotice, Select, TextField } from '../components/ui';
 import { Form } from '../components/ui/Form';
 import { useSession } from '../session/session';
 import { homeFor } from '../shell/nav';
@@ -30,7 +33,19 @@ export function SignUp() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState<SignUpErrors>(EMPTY_ERRORS);
-  const [submitted, setSubmitted] = useState<{ fullName: string; email: string; role: RequestedRole } | null>(null);
+  const [result, setResult] = useState<Schemas['RegisterResult'] | null>(null);
+
+  const register = useMutation<Schemas['RegisterResult'], ApiProblem, { fullName: string; email: string; role: RequestedRole; password: string; confirmPassword: string }>({
+    mutationFn: payload => api.post('/v1/auth/register', 'RegisterResult', payload),
+    onSuccess: data => {
+      setResult(data);
+    },
+    onError: problem => {
+      if (problem.code === 'DUPLICATE_RESOURCE' && problem.details.some(d => d.path === 'email')) {
+        setErrors(prev => ({ ...prev, email: 'An account with this email already exists.' }));
+      }
+    },
+  });
 
   if (status === 'signed-in' && me) return <Navigate to={homeFor(me.user.role)} replace />;
 
@@ -39,7 +54,7 @@ export function SignUp() {
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim();
     const next: SignUpErrors = {
-      fullName: trimmedName ? '' : 'Enter your full name.',
+      fullName: !trimmedName ? 'Enter your full name.' : trimmedName.length > 160 ? 'Full name must be 160 characters or fewer.' : '',
       email: !trimmedEmail
         ? 'Enter your email address.'
         : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)
@@ -47,8 +62,8 @@ export function SignUp() {
           : '',
       password: !password
         ? 'Enter a password.'
-        : password.length < 12
-          ? 'Use at least 12 characters.'
+        : password.length < 12 || password.length > 128
+          ? 'Use between 12 and 128 characters.'
           : trimmedEmail && password.toLowerCase() === trimmedEmail.toLowerCase()
             ? 'Password cannot be the same as your email.'
             : '',
@@ -60,7 +75,7 @@ export function SignUp() {
     };
     setErrors(next);
     if (next.fullName || next.email || next.password || next.confirmPassword) return;
-    setSubmitted({ fullName: trimmedName, email: trimmedEmail, role });
+    register.mutate({ fullName: trimmedName, email: trimmedEmail, role, password, confirmPassword });
   }
 
   return (
@@ -88,12 +103,12 @@ export function SignUp() {
               </div>
               <div className="relative z-10 mt-32 flex flex-col gap-10">
                 <div className="rounded-control border border-on-beam/15 bg-on-beam/10 p-12">
-                  <p className="text-sm font-strong text-on-beam">Lintel Ledger</p>
-                  <p className="mt-2 text-xs text-on-beam-2">Stays, rent, utility shares, payments and deposits.</p>
+                  <p className="text-sm font-strong text-on-beam">Landlord accounts</p>
+                  <p className="mt-2 text-xs text-on-beam-2">Active right away; an administrator grants property access.</p>
                 </div>
                 <div className="rounded-control border border-on-beam/15 bg-on-beam/10 p-12">
-                  <p className="text-sm font-strong text-on-beam">Lintel Upkeep</p>
-                  <p className="mt-2 text-xs text-on-beam-2">Inspections, baseline checks, repairs and schedules.</p>
+                  <p className="text-sm font-strong text-on-beam">Tenant accounts</p>
+                  <p className="mt-2 text-xs text-on-beam-2">An administrator links your tenant record and activates sign-in.</p>
                 </div>
               </div>
             </div>
@@ -101,19 +116,16 @@ export function SignUp() {
               <div className="h-3 w-28 rounded-control bg-brick md:hidden" aria-hidden />
               <h1 className="lt-display mt-12 font-display text-2xl leading-[36px] text-ink md:mt-0">Create account</h1>
               <p className="mt-8 text-md text-ink-2">
-                Register your details to get started with Lintel.
+                Register as a landlord or tenant to get started with Lintel.
               </p>
 
-              {submitted ? (
+              {result ? (
                 <div className="mt-24 flex flex-col gap-16">
                   <div role="status" className="rounded-panel border border-concrete bg-plaster/70 p-16">
-                    <p className="text-md font-strong text-ink">Account details submitted</p>
-                    <p className="mt-6 text-sm text-ink-2">
-                      {submitted.fullName} ({submitted.email}) has been prepared as a {submitted.role === 'landlord' ? 'Landlord' : 'Tenant'} account.
+                    <p className="text-md font-strong text-ink">
+                      {result.activationRequired ? 'Account created (activation pending)' : 'Account created and active'}
                     </p>
-                    <p className="mt-8 text-xs text-ink-2">
-                      Frontend preview only: no backend account was created. Sign in with an active account to continue.
-                    </p>
+                    <p className="mt-6 text-sm text-ink-2">{result.message}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-12">
                     <Link
@@ -126,9 +138,10 @@ export function SignUp() {
                       type="button"
                       variant="secondary"
                       onClick={() => {
-                        setSubmitted(null);
+                        setResult(null);
                         setPassword('');
                         setConfirmPassword('');
+                        register.reset();
                       }}
                     >
                       Register another
@@ -137,6 +150,7 @@ export function SignUp() {
                 </div>
               ) : (
                 <Form onSubmit={submit} className="mt-24 flex flex-col gap-16" noValidate>
+                  {register.error ? <ProblemNotice problem={register.error} /> : null}
                   <TextField
                     label="Full name"
                     autoComplete="name"
@@ -158,8 +172,8 @@ export function SignUp() {
                     label="Account type"
                     value={role}
                     options={[
-                      { value: 'tenant', label: 'Tenant' },
-                      { value: 'landlord', label: 'Landlord' },
+                      { value: 'tenant', label: 'Tenant (requires admin linking and activation)' },
+                      { value: 'landlord', label: 'Landlord (active now, needs property grant)' },
                     ]}
                     onChange={value => setRole(value as RequestedRole)}
                     fullWidth
@@ -168,7 +182,7 @@ export function SignUp() {
                     label="Password"
                     type="password"
                     autoComplete="new-password"
-                    hint="At least 12 characters."
+                    hint="12 to 128 characters. Cannot match your email or a common password."
                     required
                     error={errors.password || undefined}
                     value={password}
@@ -184,7 +198,7 @@ export function SignUp() {
                     onChange={e => setConfirmPassword(e.target.value)}
                   />
                   <div className="pt-8">
-                    <Button type="submit" variant="primary" className="h-40 w-full">
+                    <Button type="submit" variant="primary" className="h-40 w-full" loading={register.isPending} loadingLabel="Creating account">
                       Create account
                     </Button>
                   </div>

@@ -137,7 +137,6 @@ export const appRoutes: RouteObject[] = [
               { path: 'bills', element: page(<BillsPage />) },
               { path: 'bills/:billNumber', element: page(<BillDetailPage />) },
               { path: 'billing-runs', element: page(<BillingRunsPage />) },
-              { path: 'admin', element: page(<AdminAccessPage />) },
               { path: 'stays', element: page(<StaysPage />) },
               { path: 'stays/:tenancyCode', element: page(<StayDetailPage />) },
               { path: 'stays/:tenancyCode/deposit', element: page(<DepositPage />) },
@@ -146,6 +145,12 @@ export const appRoutes: RouteObject[] = [
               { path: 'damage-reports/:reportCode', element: page(<DamageReportDetailPage />) },
               { path: 'maintenance', element: page(<MaintenanceTasksPage />) },
               { path: 'maintenance/schedules', element: page(<MaintenanceSchedulesPage />) },
+            ],
+          },
+          {
+            element: <RequireRole roles={['admin']} />,
+            children: [
+              { path: 'admin', element: page(<AdminAccessPage />) },
             ],
           },
           {

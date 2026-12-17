@@ -1,40 +1,98 @@
-import { useState, type FormEvent } from 'react';
-import { Button, Dialog, DialogContent, Form, TextField, useToasts } from './ui';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
+import { api, newIdempotencyKey, type ApiProblem } from '../api/client';
+import type { Schemas } from '../api/types';
+import { Button, Dialog, DialogContent, Form, ProblemNotice, Select, TextField, useToasts } from './ui';
+
+type SpaceKind = 'bed' | 'room' | 'unit';
+
+function buildSpaceRef(kind: SpaceKind, code: string): Schemas['SpaceRef'] {
+  if (kind === 'bed') return { kind: 'bed', spaceCode: code };
+  if (kind === 'room') return { kind: 'room', roomCode: code };
+  return { kind: 'unit', unitCode: code };
+}
 
 export function AssignStayDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const [tenantName, setTenantName] = useState('');
-  const [email, setEmail] = useState('');
+  const qc = useQueryClient();
+  const keyRef = useRef(newIdempotencyKey());
+  const [tenancyCode, setTenancyCode] = useState('');
+  const [tenantCode, setTenantCode] = useState('');
+  const [rateCode, setRateCode] = useState('');
+  const [spaceKind, setSpaceKind] = useState<SpaceKind>('bed');
   const [spaceCode, setSpaceCode] = useState('');
   const [moveIn, setMoveIn] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expectedMoveOut, setExpectedMoveOut] = useState('');
+  const [depositPesos, setDepositPesos] = useState('0');
   const [error, setError] = useState('');
+
+  const create = useMutation<Schemas['MutationResult'], ApiProblem, Schemas['CreateTenancy']>({
+    mutationFn: body => api.post('/v1/tenancies', 'MutationResult', body, keyRef.current),
+    onSuccess: async () => {
+      keyRef.current = newIdempotencyKey();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['tenancies'] }),
+        qc.invalidateQueries({ queryKey: ['occupancy'] }),
+        qc.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+      useToasts.getState().push(`Stay ${tenancyCode.trim()} assigned.`);
+      setTenancyCode('');
+      setTenantCode('');
+      setRateCode('');
+      setSpaceCode('');
+      setExpectedMoveOut('');
+      setDepositPesos('0');
+      onOpenChange(false);
+    },
+  });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!tenantName.trim() || !spaceCode.trim() || !moveIn) {
-      setError('Enter the tenant name, space code and move-in date.');
+    const deposit = Math.round(Number(depositPesos || '0') * 100);
+    if (!tenancyCode.trim() || !tenantCode.trim() || !rateCode.trim() || !spaceCode.trim() || !moveIn || !Number.isFinite(deposit) || deposit < 0) {
+      setError('Enter tenancy code, tenant code, rate code, space code, move-in date and a valid deposit.');
       return;
     }
     setError('');
-    useToasts.getState().push(`Stay prepared for ${tenantName.trim()} in ${spaceCode.trim()} (frontend preview).`);
-    setTenantName('');
-    setEmail('');
-    setSpaceCode('');
-    onOpenChange(false);
+    create.mutate({
+      tenancyCode: tenancyCode.trim(),
+      tenantCode: tenantCode.trim(),
+      rateCode: rateCode.trim(),
+      space: buildSpaceRef(spaceKind, spaceCode.trim()),
+      moveIn,
+      ...(expectedMoveOut ? { expectedMoveOut } : {}),
+      depositAmountCentavos: deposit,
+      currency: 'PHP',
+    });
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={v => { if (!v) { create.reset(); keyRef.current = newIdempotencyKey(); } onOpenChange(v); }}>
       {open ? (
         <DialogContent title="Assign new tenant" description="Create a new stay for a bed, room or whole unit.">
-          <Form onSubmit={submit} className="flex flex-col gap-16" noValidate>
+          <Form onSubmit={submit} className="flex flex-col gap-14" noValidate>
+            {create.error ? <ProblemNotice problem={create.error} /> : null}
             {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
-            <TextField label="Tenant full name" required value={tenantName} onChange={e => setTenantName(e.target.value)} />
-            <TextField label="Tenant email" type="email" value={email} onChange={e => setEmail(e.target.value)} />
+            <TextField label="Tenancy code" placeholder="e.g. TEN-1205-10" required value={tenancyCode} onChange={e => setTenancyCode(e.target.value)} />
+            <TextField label="Tenant code" placeholder="e.g. T-0001" required value={tenantCode} onChange={e => setTenantCode(e.target.value)} />
+            <TextField label="Rate code" placeholder="e.g. RATE-BED-STD" required value={rateCode} onChange={e => setRateCode(e.target.value)} />
+            <Select
+              label="Space grain"
+              value={spaceKind}
+              options={[
+                { value: 'bed', label: 'Bed space' },
+                { value: 'room', label: 'Room' },
+                { value: 'unit', label: 'Whole unit' },
+              ]}
+              onChange={v => setSpaceKind(v as SpaceKind)}
+              fullWidth
+            />
             <TextField label="Space code" placeholder="e.g. U-1205-BR1-B2" required value={spaceCode} onChange={e => setSpaceCode(e.target.value)} />
             <TextField label="Move-in date" type="date" required value={moveIn} onChange={e => setMoveIn(e.target.value)} />
+            <TextField label="Expected move-out (optional)" type="date" value={expectedMoveOut} onChange={e => setExpectedMoveOut(e.target.value)} />
+            <TextField label="Agreed deposit (PHP)" type="number" min="0" step="0.01" required value={depositPesos} onChange={e => setDepositPesos(e.target.value)} />
             <div className="flex justify-end gap-8 pt-8">
               <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" variant="primary">Assign tenant</Button>
+              <Button type="submit" variant="primary" loading={create.isPending} loadingLabel="Assigning">Assign tenant</Button>
             </div>
           </Form>
         </DialogContent>
@@ -44,36 +102,83 @@ export function AssignStayDialog({ open, onOpenChange }: { open: boolean; onOpen
 }
 
 export function TransferStayDialog({ tenancyCode, tenantName, open, onOpenChange }: { tenancyCode: string; tenantName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const qc = useQueryClient();
+  const keyRef = useRef(newIdempotencyKey());
+  const [newTenancyCode, setNewTenancyCode] = useState('');
+  const [rateCode, setRateCode] = useState('');
+  const [spaceKind, setSpaceKind] = useState<SpaceKind>('bed');
   const [newSpace, setNewSpace] = useState('');
   const [transferDate, setTransferDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [reason, setReason] = useState('');
+  const [billingCycleCode, setBillingCycleCode] = useState('');
+  const [depositPesos, setDepositPesos] = useState('0');
   const [error, setError] = useState('');
+
+  const transfer = useMutation<Schemas['MutationResult'], ApiProblem, Schemas['TransferTenancy']>({
+    mutationFn: body => api.post(`/v1/tenancies/${encodeURIComponent(tenancyCode)}/transfer`, 'MutationResult', body, keyRef.current),
+    onSuccess: async () => {
+      keyRef.current = newIdempotencyKey();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['tenancies'] }),
+        qc.invalidateQueries({ queryKey: ['tenancy', tenancyCode] }),
+        qc.invalidateQueries({ queryKey: ['occupancy'] }),
+        qc.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+      useToasts.getState().push(`Transferred ${tenantName} to ${newTenancyCode.trim()}.`);
+      setNewTenancyCode('');
+      setRateCode('');
+      setNewSpace('');
+      setBillingCycleCode('');
+      setDepositPesos('0');
+      onOpenChange(false);
+    },
+  });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!newSpace.trim() || !transferDate) {
-      setError('Enter the destination space code and transfer date.');
+    const deposit = Math.round(Number(depositPesos || '0') * 100);
+    if (!newTenancyCode.trim() || !rateCode.trim() || !newSpace.trim() || !transferDate || !billingCycleCode.trim() || !Number.isFinite(deposit) || deposit < 0) {
+      setError('Enter the new tenancy code, rate code, destination space code, transfer date, billing cycle code and deposit.');
       return;
     }
     setError('');
-    useToasts.getState().push(`Transfer prepared for ${tenantName} (${tenancyCode}) to ${newSpace.trim()} (frontend preview).`);
-    setNewSpace('');
-    setReason('');
-    onOpenChange(false);
+    transfer.mutate({
+      tenancyCode: newTenancyCode.trim(),
+      rateCode: rateCode.trim(),
+      space: buildSpaceRef(spaceKind, newSpace.trim()),
+      transferDate,
+      depositAmountCentavos: deposit,
+      currency: 'PHP',
+      billingCycleCode: billingCycleCode.trim(),
+    });
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={v => { if (!v) { transfer.reset(); keyRef.current = newIdempotencyKey(); } onOpenChange(v); }}>
       {open ? (
         <DialogContent title="Transfer stay" description={`Move ${tenantName} (${tenancyCode}) to another room or bed.`}>
-          <Form onSubmit={submit} className="flex flex-col gap-16" noValidate>
+          <Form onSubmit={submit} className="flex flex-col gap-14" noValidate>
+            {transfer.error ? <ProblemNotice problem={transfer.error} /> : null}
             {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
+            <TextField label="New tenancy code" placeholder={`e.g. ${tenancyCode}-T`} required value={newTenancyCode} onChange={e => setNewTenancyCode(e.target.value)} />
+            <TextField label="Rate code" placeholder="e.g. RATE-BED-STD" required value={rateCode} onChange={e => setRateCode(e.target.value)} />
+            <Select
+              label="Destination space grain"
+              value={spaceKind}
+              options={[
+                { value: 'bed', label: 'Bed space' },
+                { value: 'room', label: 'Room' },
+                { value: 'unit', label: 'Whole unit' },
+              ]}
+              onChange={v => setSpaceKind(v as SpaceKind)}
+              fullWidth
+            />
             <TextField label="Destination space code" placeholder="e.g. U-1205-BR2-B1" required value={newSpace} onChange={e => setNewSpace(e.target.value)} />
             <TextField label="Transfer date" type="date" required value={transferDate} onChange={e => setTransferDate(e.target.value)} />
-            <TextField label="Reason" placeholder="Optional note for the transfer" value={reason} onChange={e => setReason(e.target.value)} />
+            <TextField label="Billing cycle code" placeholder="e.g. CYC-2026-10" required value={billingCycleCode} onChange={e => setBillingCycleCode(e.target.value)} />
+            <TextField label="Deposit (PHP)" type="number" min="0" step="0.01" required value={depositPesos} onChange={e => setDepositPesos(e.target.value)} />
             <div className="flex justify-end gap-8 pt-8">
               <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" variant="primary">Confirm transfer</Button>
+              <Button type="submit" variant="primary" loading={transfer.isPending} loadingLabel="Transferring">Confirm transfer</Button>
             </div>
           </Form>
         </DialogContent>
@@ -83,33 +188,51 @@ export function TransferStayDialog({ tenancyCode, tenantName, open, onOpenChange
 }
 
 export function CloseStayDialog({ tenancyCode, tenantName, open, onOpenChange }: { tenancyCode: string; tenantName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const qc = useQueryClient();
+  const keyRef = useRef(newIdempotencyKey());
   const [moveOutDate, setMoveOutDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [note, setNote] = useState('');
+  const [billingCycleCode, setBillingCycleCode] = useState('');
   const [error, setError] = useState('');
+
+  const closeStay = useMutation<Schemas['MutationResult'], ApiProblem, Schemas['CloseTenancy']>({
+    mutationFn: body => api.post(`/v1/tenancies/${encodeURIComponent(tenancyCode)}/close`, 'MutationResult', body, keyRef.current),
+    onSuccess: async () => {
+      keyRef.current = newIdempotencyKey();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['tenancies'] }),
+        qc.invalidateQueries({ queryKey: ['tenancy', tenancyCode] }),
+        qc.invalidateQueries({ queryKey: ['bills'] }),
+        qc.invalidateQueries({ queryKey: ['occupancy'] }),
+        qc.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+      useToasts.getState().push(`Stay ${tenancyCode} closed.`);
+      setBillingCycleCode('');
+      onOpenChange(false);
+    },
+  });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!moveOutDate) {
-      setError('Choose the move-out date.');
+    if (!moveOutDate || !billingCycleCode.trim()) {
+      setError('Enter the move-out date and billing cycle code.');
       return;
     }
     setError('');
-    useToasts.getState().push(`Move-out prepared for ${tenantName} (${tenancyCode}) on ${moveOutDate} (frontend preview).`);
-    setNote('');
-    onOpenChange(false);
+    closeStay.mutate({ moveOut: moveOutDate, billingCycleCode: billingCycleCode.trim() });
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={v => { if (!v) { closeStay.reset(); keyRef.current = newIdempotencyKey(); } onOpenChange(v); }}>
       {open ? (
         <DialogContent title="Close stay (move-out)" description={`End ${tenantName}'s active stay (${tenancyCode}).`}>
-          <Form onSubmit={submit} className="flex flex-col gap-16" noValidate>
+          <Form onSubmit={submit} className="flex flex-col gap-14" noValidate>
+            {closeStay.error ? <ProblemNotice problem={closeStay.error} /> : null}
             {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
             <TextField label="Move-out date" type="date" required value={moveOutDate} onChange={e => setMoveOutDate(e.target.value)} />
-            <TextField label="Closing note" placeholder="Optional handover note" value={note} onChange={e => setNote(e.target.value)} />
+            <TextField label="Billing cycle code" placeholder="e.g. CYC-2026-10" required value={billingCycleCode} onChange={e => setBillingCycleCode(e.target.value)} />
             <div className="flex justify-end gap-8 pt-8">
               <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" variant="danger">Close stay</Button>
+              <Button type="submit" variant="danger" loading={closeStay.isPending} loadingLabel="Closing stay">Close stay</Button>
             </div>
           </Form>
         </DialogContent>

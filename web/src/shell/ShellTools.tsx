@@ -31,13 +31,13 @@ const TENANT_PAGES: QuickDestination[] = [
 ];
 
 /** Mounted only while the search dialog is open for staff, so tenant pages never request staff routes. */
-function StaffSearchResults({ query, onSelect }: { query: string; onSelect: (to: string) => void }) {
+function StaffSearchResults({ role, query, onSelect }: { role: Role; query: string; onSelect: (to: string) => void }) {
   const bills = useBills('all', undefined);
   const stays = useTenancies('all', undefined);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const pages = STAFF_PAGES.filter(p => !q || p.label.toLowerCase().includes(q) || p.detail.toLowerCase().includes(q));
+    const pages = STAFF_PAGES.filter(p => (role === 'admin' || p.to !== '/admin') && (!q || p.label.toLowerCase().includes(q) || p.detail.toLowerCase().includes(q)));
     if (!q) return pages.slice(0, 8);
 
     const billHits: QuickDestination[] = (bills.data ?? [])
@@ -164,7 +164,7 @@ export function ShellTools({ role }: { role: Role }) {
                 onChange={e => setQuery(e.target.value)}
                 autoFocus
               />
-              {isStaff ? <StaffSearchResults query={query} onSelect={go} /> : <SearchList results={tenantResults} onSelect={go} />}
+              {isStaff ? <StaffSearchResults role={role} query={query} onSelect={go} /> : <SearchList results={tenantResults} onSelect={go} />}
             </div>
           </DialogContent>
         ) : null}

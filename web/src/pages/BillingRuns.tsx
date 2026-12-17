@@ -1,98 +1,78 @@
-import { useState, type FormEvent } from 'react';
-import { Button, DateText, Dialog, DialogContent, Form, Money, Panel, Table, Td, TextField, Th, Tr, useToasts } from '../components/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
+import { api, newIdempotencyKey, type ApiProblem } from '../api/client';
+import { useProperties } from '../api/queries';
+import type { Schemas } from '../api/types';
+import { Button, DateText, Dialog, DialogContent, EmptyState, Form, Loading, Panel, ProblemNotice, Select, Table, Td, TextField, Th, Tr, useToasts } from '../components/ui';
 import { downloadCsv } from '../lib/csv';
+import { formatDateTime } from '../lib/format';
 import { PageHeader } from '../shell/PageHeader';
 
-interface BillingCycleRow {
-  cycleCode: string;
-  propertyCode: string;
-  periodStart: string;
-  periodEnd: string;
-  dueDate: string;
-  status: 'open' | 'posted' | 'reversed';
-  billCount: number;
-  billedCentavos: number;
-  reversedReason?: string;
+type BillingCycle = Schemas['BillingCycle'];
+
+function cycleStatusLabel(c: BillingCycle): string {
+  if (c.reversedAt) return 'Reversed';
+  return c.status === 'posted' ? 'Posted' : 'Open';
 }
 
-const INITIAL_CYCLES: BillingCycleRow[] = [
-  {
-    cycleCode: 'CYC-2026-10',
-    propertyCode: 'PROP-DEMO-01',
-    periodStart: '2026-10-01',
-    periodEnd: '2026-10-31',
-    dueDate: '2026-11-05',
-    status: 'open',
-    billCount: 0,
-    billedCentavos: 0,
-  },
-  {
-    cycleCode: 'CYC-2026-09',
-    propertyCode: 'PROP-DEMO-01',
-    periodStart: '2026-09-01',
-    periodEnd: '2026-09-30',
-    dueDate: '2026-10-05',
-    status: 'posted',
-    billCount: 8,
-    billedCentavos: 6420000,
-  },
-  {
-    cycleCode: 'CYC-2026-08',
-    propertyCode: 'PROP-DEMO-01',
-    periodStart: '2026-08-01',
-    periodEnd: '2026-08-31',
-    dueDate: '2026-09-05',
-    status: 'posted',
-    billCount: 8,
-    billedCentavos: 6385000,
-  },
-];
-
-const STATUS_LABEL: Record<BillingCycleRow['status'], string> = {
-  open: 'Open',
-  posted: 'Posted',
-  reversed: 'Reversed',
-};
-
 export function BillingRunsPage() {
-  const [cycles, setCycles] = useState<BillingCycleRow[]>(INITIAL_CYCLES);
+  const qc = useQueryClient();
+  const properties = useProperties();
+  const [propertyCode, setPropertyCode] = useState('');
   const [runOpen, setRunOpen] = useState(false);
-  const [reverseTarget, setReverseTarget] = useState<BillingCycleRow | null>(null);
-  const [cycleCode, setCycleCode] = useState('CYC-2026-10');
-  const [propertyCode, setPropertyCode] = useState('PROP-DEMO-01');
-  const [dueDate, setDueDate] = useState('2026-11-05');
+  const [reverseTarget, setReverseTarget] = useState<BillingCycle | null>(null);
+  const [cycleCode, setCycleCode] = useState('');
   const [reverseReason, setReverseReason] = useState('');
   const [error, setError] = useState('');
+  const runKey = useRef(newIdempotencyKey());
+  const revKey = useRef(newIdempotencyKey());
+
+  const cyclesQuery = useQuery<Schemas['BillingCyclePage'], ApiProblem>({
+    queryKey: ['billing-cycles', propertyCode],
+    queryFn: () => api.get('/v1/billing/cycles', 'BillingCyclePage', { page: 1, limit: 100, ...(propertyCode ? { propertyCode } : {}) }),
+  });
+
+  const postRun = useMutation<Schemas['MutationResult'], ApiProblem, { cycleCode: string }>({
+    mutationFn: body => api.post('/v1/billing/runs', 'MutationResult', body, runKey.current),
+    onSuccess: async (_res, vars) => {
+      runKey.current = newIdempotencyKey();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['billing-cycles'] }),
+        qc.invalidateQueries({ queryKey: ['bills'] }),
+        qc.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+      useToasts.getState().push(`Billing run ${vars.cycleCode} posted.`);
+      setCycleCode('');
+      setRunOpen(false);
+    },
+  });
+
+  const reverseRun = useMutation<Schemas['MutationResult'], ApiProblem, { cycleCode: string; reason: string }>({
+    mutationFn: ({ cycleCode: code, reason }) =>
+      api.post(`/v1/billing/runs/${encodeURIComponent(code)}/reversal`, 'MutationResult', { reason }, revKey.current),
+    onSuccess: async (_res, vars) => {
+      revKey.current = newIdempotencyKey();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['billing-cycles'] }),
+        qc.invalidateQueries({ queryKey: ['bills'] }),
+        qc.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+      useToasts.getState().push(`Billing run ${vars.cycleCode} reversed.`);
+      setReverseReason('');
+      setReverseTarget(null);
+    },
+  });
+
+  const cycles = cyclesQuery.data?.items ?? [];
 
   function submitRun(event: FormEvent) {
     event.preventDefault();
-    if (!cycleCode.trim() || !propertyCode.trim() || !dueDate) {
-      setError('Enter the cycle code, property code and due date.');
+    if (!cycleCode.trim()) {
+      setError('Enter the cycle code to post.');
       return;
     }
     setError('');
-    const code = cycleCode.trim();
-    setCycles(prev => {
-      const exists = prev.some(c => c.cycleCode === code);
-      if (exists) {
-        return prev.map(c => (c.cycleCode === code ? { ...c, status: 'posted', billCount: 8, billedCentavos: 6450000 } : c));
-      }
-      return [
-        {
-          cycleCode: code,
-          propertyCode: propertyCode.trim(),
-          periodStart: dueDate,
-          periodEnd: dueDate,
-          dueDate,
-          status: 'posted',
-          billCount: 8,
-          billedCentavos: 6450000,
-        },
-        ...prev,
-      ];
-    });
-    useToasts.getState().push(`Billing run ${code} posted (frontend preview).`);
-    setRunOpen(false);
+    postRun.mutate({ cycleCode: cycleCode.trim() });
   }
 
   function submitReverse(event: FormEvent) {
@@ -103,14 +83,13 @@ export function BillingRunsPage() {
       return;
     }
     setError('');
-    const targetCode = reverseTarget.cycleCode;
-    setCycles(prev =>
-      prev.map(c => (c.cycleCode === targetCode ? { ...c, status: 'reversed', reversedReason: reverseReason.trim() } : c)),
-    );
-    useToasts.getState().push(`Billing run ${targetCode} reversed (frontend preview).`);
-    setReverseReason('');
-    setReverseTarget(null);
+    reverseRun.mutate({ cycleCode: reverseTarget.cycleCode, reason: reverseReason.trim() });
   }
+
+  const propertyOptions = [
+    { value: '', label: 'All properties' },
+    ...(properties.data ?? []).map(p => ({ value: p.propertyCode, label: p.propertyName })),
+  ];
 
   return (
     <>
@@ -119,109 +98,137 @@ export function BillingRunsPage() {
         summary="Post monthly billing cycles for active stays or reverse a posted run before money is applied."
         actions={
           <>
+            {cycles.length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  downloadCsv(
+                    'lintel-billing-runs.csv',
+                    ['Cycle Code', 'Property', 'Period Start', 'Period End', 'Billing Date', 'Due Date', 'Status', 'Reversed At'],
+                    cycles.map(c => [c.cycleCode, c.propertyCode, c.periodStart, c.periodEnd, c.billingDate, c.dueDate, cycleStatusLabel(c), c.reversedAt ?? '']),
+                  )
+                }
+              >
+                Export CSV
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant="secondary"
-              onClick={() =>
-                downloadCsv(
-                  'lintel-billing-runs.csv',
-                  ['Cycle Code', 'Property', 'Period Start', 'Period End', 'Due Date', 'Status', 'Bills', 'Total Billed (PHP)'],
-                  cycles.map(c => [c.cycleCode, c.propertyCode, c.periodStart, c.periodEnd, c.dueDate, STATUS_LABEL[c.status], c.billCount, (c.billedCentavos / 100).toFixed(2)]),
-                )
-              }
+              variant="primary"
+              onClick={() => {
+                setError('');
+                postRun.reset();
+                runKey.current = newIdempotencyKey();
+                setRunOpen(true);
+              }}
             >
-              Export CSV
-            </Button>
-            <Button type="button" variant="primary" onClick={() => { setError(''); setRunOpen(true); }}>
               Run monthly billing
             </Button>
           </>
         }
       />
 
-      <Panel title="Billing cycles" flush>
-        <Table caption="Billing cycles">
-          <thead>
-            <tr>
-              <Th>Cycle</Th>
-              <Th>Property</Th>
-              <Th>Period</Th>
-              <Th>Due date</Th>
-              <Th numeric>Bills</Th>
-              <Th numeric>Total billed</Th>
-              <Th>Status</Th>
-              <Th numeric>Action</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {cycles.map(c => (
-              <Tr key={c.cycleCode} interactive>
-                <Td className="font-strong">{c.cycleCode}</Td>
-                <Td>{c.propertyCode}</Td>
-                <Td className="whitespace-nowrap">
-                  <DateText date={c.periodStart} /> to <DateText date={c.periodEnd} />
-                </Td>
-                <Td className="whitespace-nowrap">
-                  <DateText date={c.dueDate} />
-                </Td>
-                <Td numeric>{c.billCount}</Td>
-                <Td numeric>
-                  <Money centavos={c.billedCentavos} />
-                </Td>
-                <Td>
-                  <span className={c.status === 'posted' ? 'font-label text-sage-ink' : c.status === 'reversed' ? 'font-label text-danger' : 'text-ink-2'}>
-                    {STATUS_LABEL[c.status]}
-                  </span>
-                  {c.reversedReason ? <span className="block text-xs text-ink-2">{c.reversedReason}</span> : null}
-                </Td>
-                <Td numeric>
-                  {c.status === 'open' ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() => {
-                        setCycleCode(c.cycleCode);
-                        setPropertyCode(c.propertyCode);
-                        setDueDate(c.dueDate);
-                        setError('');
-                        setRunOpen(true);
-                      }}
-                    >
-                      Post run
-                    </Button>
-                  ) : c.status === 'posted' ? (
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      onClick={() => {
-                        setError('');
-                        setReverseReason('');
-                        setReverseTarget(c);
-                      }}
-                    >
-                      Reverse
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-ink-2">Closed</span>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
+      {properties.data && properties.data.length > 1 ? (
+        <div className="mb-16 w-full md:w-[320px]">
+          <Select label="Property" value={propertyCode} options={propertyOptions} onChange={setPropertyCode} fullWidth />
+        </div>
+      ) : null}
+
+      {cyclesQuery.error ? <ProblemNotice problem={cyclesQuery.error} /> : null}
+      {cyclesQuery.isPending ? <Loading label="Loading billing cycles" /> : null}
+
+      {cyclesQuery.data ? (
+        <Panel title="Billing cycles" flush>
+          {cycles.length === 0 ? (
+            <EmptyState title="No billing cycles found" body="Billing cycles for your properties will appear here." />
+          ) : (
+            <Table caption="Billing cycles">
+              <thead>
+                <tr>
+                  <Th>Cycle</Th>
+                  <Th>Property</Th>
+                  <Th>Period</Th>
+                  <Th>Billing date</Th>
+                  <Th>Due date</Th>
+                  <Th>Status</Th>
+                  <Th numeric>Action</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {cycles.map(c => {
+                  const statusLabel = cycleStatusLabel(c);
+                  return (
+                    <Tr key={c.cycleCode} interactive>
+                      <Td className="font-strong">{c.cycleCode}</Td>
+                      <Td>{c.propertyCode}</Td>
+                      <Td className="whitespace-nowrap">
+                        <DateText date={c.periodStart} /> to <DateText date={c.periodEnd} />
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        <DateText date={c.billingDate} />
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        <DateText date={c.dueDate} />
+                      </Td>
+                      <Td>
+                        <span className={c.reversedAt ? 'font-label text-danger' : c.status === 'posted' ? 'font-label text-sage-ink' : 'text-ink-2'}>
+                          {statusLabel}
+                        </span>
+                        {c.reversedAt ? <span className="block text-xs text-ink-2">{formatDateTime(c.reversedAt)}</span> : null}
+                      </Td>
+                      <Td numeric>
+                        {c.status === 'open' ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => {
+                              setCycleCode(c.cycleCode);
+                              setError('');
+                              postRun.reset();
+                              runKey.current = newIdempotencyKey();
+                              setRunOpen(true);
+                            }}
+                          >
+                            Post run
+                          </Button>
+                        ) : !c.reversedAt ? (
+                          <Button
+                            type="button"
+                            variant="quiet"
+                            onClick={() => {
+                              setError('');
+                              setReverseReason('');
+                              reverseRun.reset();
+                              revKey.current = newIdempotencyKey();
+                              setReverseTarget(c);
+                            }}
+                          >
+                            Reverse
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-ink-2">Reversed</span>
+                        )}
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+        </Panel>
+      ) : null}
 
       <Dialog open={runOpen} onOpenChange={setRunOpen}>
         {runOpen ? (
-          <DialogContent title="Run monthly billing" description="Post regular bills for all active stays in the selected cycle.">
+          <DialogContent title="Run monthly billing" description="Post regular bills for all active stays in the selected open cycle.">
             <Form onSubmit={submitRun} className="flex flex-col gap-16" noValidate>
+              {postRun.error ? <ProblemNotice problem={postRun.error} /> : null}
               {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
-              <TextField label="Cycle code" required value={cycleCode} onChange={e => setCycleCode(e.target.value)} />
-              <TextField label="Property code" required value={propertyCode} onChange={e => setPropertyCode(e.target.value)} />
-              <TextField label="Due date" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} />
+              <TextField label="Cycle code" placeholder="e.g. CYC-2026-10" required value={cycleCode} onChange={e => setCycleCode(e.target.value)} />
               <div className="flex justify-end gap-8 pt-8">
                 <Button type="button" variant="secondary" onClick={() => setRunOpen(false)}>Cancel</Button>
-                <Button type="submit" variant="primary">Post billing run</Button>
+                <Button type="submit" variant="primary" loading={postRun.isPending} loadingLabel="Posting run">Post billing run</Button>
               </div>
             </Form>
           </DialogContent>
@@ -232,6 +239,7 @@ export function BillingRunsPage() {
         {reverseTarget ? (
           <DialogContent title={`Reverse ${reverseTarget.cycleCode}`} description="Appends negating adjustment lines for every regular bill in this run.">
             <Form onSubmit={submitReverse} className="flex flex-col gap-16" noValidate>
+              {reverseRun.error ? <ProblemNotice problem={reverseRun.error} /> : null}
               {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
               <TextField
                 label="Reason for reversal"
@@ -242,7 +250,7 @@ export function BillingRunsPage() {
               />
               <div className="flex justify-end gap-8 pt-8">
                 <Button type="button" variant="secondary" onClick={() => setReverseTarget(null)}>Cancel</Button>
-                <Button type="submit" variant="danger">Confirm reversal</Button>
+                <Button type="submit" variant="danger" loading={reverseRun.isPending} loadingLabel="Reversing">Confirm reversal</Button>
               </div>
             </Form>
           </DialogContent>
