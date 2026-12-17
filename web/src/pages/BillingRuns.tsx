@@ -19,17 +19,40 @@ export function BillingRunsPage() {
   const qc = useQueryClient();
   const properties = useProperties();
   const [propertyCode, setPropertyCode] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newCycleCode, setNewCycleCode] = useState('');
+  const [newPropertyCode, setNewPropertyCode] = useState('');
+  const [periodStart, setPeriodStart] = useState('');
+  const [periodEnd, setPeriodEnd] = useState('');
+  const [billingDate, setBillingDate] = useState('');
+  const [dueDate, setDueDate] = useState('');
   const [runOpen, setRunOpen] = useState(false);
   const [reverseTarget, setReverseTarget] = useState<BillingCycle | null>(null);
   const [cycleCode, setCycleCode] = useState('');
   const [reverseReason, setReverseReason] = useState('');
   const [error, setError] = useState('');
+  const createKey = useRef(newIdempotencyKey());
   const runKey = useRef(newIdempotencyKey());
   const revKey = useRef(newIdempotencyKey());
 
   const cyclesQuery = useQuery<Schemas['BillingCyclePage'], ApiProblem>({
     queryKey: ['billing-cycles', propertyCode],
     queryFn: () => api.get('/v1/billing/cycles', 'BillingCyclePage', { page: 1, limit: 100, ...(propertyCode ? { propertyCode } : {}) }),
+  });
+
+  const createCycle = useMutation<Schemas['MutationResult'], ApiProblem, Schemas['CreateBillingCycle']>({
+    mutationFn: body => api.post('/v1/billing/cycles', 'MutationResult', body, createKey.current),
+    onSuccess: async (_res, vars) => {
+      createKey.current = newIdempotencyKey();
+      await qc.invalidateQueries({ queryKey: ['billing-cycles'] });
+      useToasts.getState().push(`Billing cycle ${vars.cycleCode} created.`);
+      setNewCycleCode('');
+      setPeriodStart('');
+      setPeriodEnd('');
+      setBillingDate('');
+      setDueDate('');
+      setCreateOpen(false);
+    },
   });
 
   const postRun = useMutation<Schemas['MutationResult'], ApiProblem, { cycleCode: string }>({
@@ -64,6 +87,23 @@ export function BillingRunsPage() {
   });
 
   const cycles = cyclesQuery.data?.items ?? [];
+
+  function submitCreateCycle(event: FormEvent) {
+    event.preventDefault();
+    if (!newCycleCode.trim() || !newPropertyCode.trim() || !periodStart || !periodEnd || !billingDate || !dueDate) {
+      setError('Enter cycle code, property code, period dates, billing date and due date.');
+      return;
+    }
+    setError('');
+    createCycle.mutate({
+      cycleCode: newCycleCode.trim(),
+      propertyCode: newPropertyCode.trim(),
+      periodStart,
+      periodEnd,
+      billingDate,
+      dueDate,
+    });
+  }
 
   function submitRun(event: FormEvent) {
     event.preventDefault();
@@ -113,6 +153,19 @@ export function BillingRunsPage() {
                 Export CSV
               </Button>
             ) : null}
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setError('');
+                createCycle.reset();
+                createKey.current = newIdempotencyKey();
+                if (!newPropertyCode && properties.data?.[0]?.propertyCode) setNewPropertyCode(properties.data[0].propertyCode);
+                setCreateOpen(true);
+              }}
+            >
+              New billing cycle
+            </Button>
             <Button
               type="button"
               variant="primary"
@@ -218,6 +271,27 @@ export function BillingRunsPage() {
           )}
         </Panel>
       ) : null}
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        {createOpen ? (
+          <DialogContent title="New billing cycle" description="Open a new billing cycle for a property before posting its run.">
+            <Form onSubmit={submitCreateCycle} className="flex flex-col gap-14" noValidate>
+              {createCycle.error ? <ProblemNotice problem={createCycle.error} /> : null}
+              {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
+              <TextField label="Cycle code" placeholder="e.g. CYC-2026-11" required value={newCycleCode} onChange={e => setNewCycleCode(e.target.value)} />
+              <TextField label="Property code" placeholder="e.g. PROP-001" required value={newPropertyCode} onChange={e => setNewPropertyCode(e.target.value)} />
+              <TextField label="Period start" type="date" required value={periodStart} onChange={e => setPeriodStart(e.target.value)} />
+              <TextField label="Period end" type="date" required value={periodEnd} onChange={e => setPeriodEnd(e.target.value)} />
+              <TextField label="Billing date" type="date" required value={billingDate} onChange={e => setBillingDate(e.target.value)} />
+              <TextField label="Due date" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} />
+              <div className="flex justify-end gap-8 pt-8">
+                <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="primary" loading={createCycle.isPending} loadingLabel="Creating cycle">Create cycle</Button>
+              </div>
+            </Form>
+          </DialogContent>
+        ) : null}
+      </Dialog>
 
       <Dialog open={runOpen} onOpenChange={setRunOpen}>
         {runOpen ? (

@@ -124,9 +124,12 @@ export function AdminAccessPage() {
   const patchKey = useRef(newIdempotencyKey());
 
   const [grantsUser, setGrantsUser] = useState<UserRow | null>(null);
+  const [resetResult, setResetResult] = useState<{ email: string; data: Schemas['PasswordResetResult'] } | null>(null);
 
   const [auditPage, setAuditPage] = useState(1);
   const [actorId, setActorId] = useState('');
+  const [auditFrom, setAuditFrom] = useState('');
+  const [auditTo, setAuditTo] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
 
   const usersQuery = useQuery<Schemas['UserPage'], ApiProblem>({
@@ -135,14 +138,24 @@ export function AdminAccessPage() {
   });
 
   const auditQuery = useQuery<Schemas['AuditEntryPage'], ApiProblem>({
-    queryKey: ['admin-audit', auditPage, actorId],
+    queryKey: ['admin-audit', auditPage, actorId, auditFrom, auditTo],
     queryFn: () =>
       api.get('/v1/audit-log', 'AuditEntryPage', {
         page: auditPage,
         limit: 20,
         ...(actorId.trim() ? { actorId: actorId.trim() } : {}),
+        ...(auditFrom ? { from: `${auditFrom}T00:00:00Z` } : {}),
+        ...(auditTo ? { to: `${auditTo}T23:59:59Z` } : {}),
       }),
     enabled: tab === 'audit',
+  });
+
+  const adminResetPassword = useMutation<Schemas['PasswordResetResult'], ApiProblem, UserRow>({
+    mutationFn: u => api.post(`/v1/auth/users/${encodeURIComponent(u.id)}/password-reset`, 'PasswordResetResult'),
+    onSuccess: (data, u) => {
+      setResetResult({ email: u.email, data });
+      useToasts.getState().push(`Password reset token generated for ${u.email}.`);
+    },
   });
 
   const createUser = useMutation<Schemas['MutationResult'], ApiProblem, Record<string, unknown>>({
@@ -293,6 +306,14 @@ export function AdminAccessPage() {
                                   Grants
                                 </Button>
                               ) : null}
+                              <Button
+                                type="button"
+                                variant="quiet"
+                                loading={adminResetPassword.isPending}
+                                onClick={() => adminResetPassword.mutate(u)}
+                              >
+                                Reset password
+                              </Button>
                               <Button type="button" variant="quiet" onClick={() => openEdit(u)}>
                                 Edit
                               </Button>
@@ -322,7 +343,25 @@ export function AdminAccessPage() {
         </TabBody>
 
         <TabBody value="audit">
-          <div className="mb-16 grid grid-cols-1 gap-12 md:grid-cols-2">
+          <div className="mb-16 grid grid-cols-1 gap-12 md:grid-cols-2 lg:grid-cols-4">
+            <TextField
+              label="From date (server)"
+              type="date"
+              value={auditFrom}
+              onChange={e => {
+                setAuditFrom(e.target.value);
+                setAuditPage(1);
+              }}
+            />
+            <TextField
+              label="To date (server)"
+              type="date"
+              value={auditTo}
+              onChange={e => {
+                setAuditTo(e.target.value);
+                setAuditPage(1);
+              }}
+            />
             <TextField
               label="Filter by actor UUID (server)"
               placeholder="Optional actor UUID"
@@ -460,6 +499,38 @@ export function AdminAccessPage() {
       </Dialog>
 
       <GrantsDialog user={grantsUser} open={!!grantsUser} onOpenChange={v => { if (!v) setGrantsUser(null); }} />
+
+      <Dialog open={!!resetResult} onOpenChange={v => { if (!v) setResetResult(null); }}>
+        {resetResult ? (
+          <DialogContent title={`Password reset link for ${resetResult.email}`} description="Share this one-time reset link directly with the user. Their active sessions have been revoked.">
+            <div className="flex flex-col gap-14">
+              <div className="rounded-control border border-concrete/70 bg-plaster/60 p-12 text-sm">
+                <p className="font-strong text-ink">Reset URL</p>
+                <p className="mt-4 break-all text-xs text-ink-2">
+                  {`${window.location.origin}/forgot-password?token=${encodeURIComponent(resetResult.data.resetToken)}`}
+                </p>
+                <p className="mt-8 text-xs text-ink-2">Expires: {formatDateTime(resetResult.data.expiresAt)}</p>
+              </div>
+              <div className="flex justify-end gap-8">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    const url = `${window.location.origin}/forgot-password?token=${encodeURIComponent(resetResult.data.resetToken)}`;
+                    void navigator.clipboard?.writeText(url);
+                    useToasts.getState().push('Reset link copied.');
+                  }}
+                >
+                  Copy link
+                </Button>
+                <Button type="button" variant="primary" onClick={() => setResetResult(null)}>
+                  Done
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        ) : null}
+      </Dialog>
     </>
   );
 }

@@ -4,6 +4,7 @@ Versions follow the release catalog in [docs/releases.md](docs/releases.md). Dat
 
 ## Unreleased
 
+- Complete frontend API integration in web/ for sign-up (`/sign-up`), password recovery (`/forgot-password`), stay management (optional tenant registration via `POST /v1/tenants` plus assign, transfer and close), billing cycles and runs (`/billing-runs`, including creating open cycles, posting runs and reversals), admin user/grant management and password-reset token links, audit log date filters and pagination (`/admin`), loading skeletons, quick search, notifications and CSV exports (#167, #169).
 - Add tenant damage filing and history, staff verification, repair recording and report transitions, and room/bed restriction and clearance controls in web/ (#140; FR-010/011/015/019/022/023). Reuse the existing API contract and shared UI; runtime verification pending.
 
 - Promote the Narra Evergreen brand colours into the web token baseline, reconcile UI colour documentation and remove the active-section contrast exception (#139). Preserve the Figtree and DM Sans typography, shadows, patterns and active brand assets from #138 / PR #146.
