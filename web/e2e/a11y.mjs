@@ -93,7 +93,7 @@ const overpayForCredit = async page => {
   await page.getByText('carried forward as credit to the next bill.', { exact: false }).first().waitFor({ timeout: 15000 });
 };
 const openAccountMenu = async page => {
-  await page.locator('header button[aria-haspopup="menu"]').click();
+  await page.locator('header button[aria-haspopup="menu"]').last().click();
   await page.getByRole('menu').waitFor({ timeout: 15000 });
 };
 
@@ -432,7 +432,7 @@ await check('dashboard-overdue-link-by-keyboard', async () => {
 
 await check('menu-opens-by-keyboard-and-restores-focus', async () => {
   const page = await staffPage('/properties', 375);
-  const trigger = page.locator('header button[aria-haspopup="menu"]');
+  const trigger = page.locator('header button[aria-haspopup="menu"]').last();
   await trigger.focus();
   await page.keyboard.press('Enter');
   await page.getByRole('menu').waitFor({ timeout: 15000 });

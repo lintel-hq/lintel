@@ -22,18 +22,6 @@
     position: relative;
     min-height: 100vh;
   }
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    background-image: url('/brand/dorm-bg.jpg');
-    background-size: cover;
-    background-position: center;
-    background-repeat: no-repeat;
-    opacity: 0.22;
-    pointer-events: none;
-    z-index: 0;
-  }
   #root {
     position: relative;
     z-index: 1;
@@ -75,6 +63,26 @@
 @layer components {
   .lt-display {
     font-family: var(--lt-face-display);
+  }
+  .lt-auth-backdrop {
+    position: relative;
+    background: var(--lt-ground);
+  }
+  .lt-auth-backdrop::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url('/brand/dorm-bg.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    opacity: 0.22;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .lt-auth-backdrop > * {
+    position: relative;
+    z-index: 1;
   }
   .lt-shell-band {
     position: relative;

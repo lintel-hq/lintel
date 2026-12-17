@@ -4,7 +4,8 @@ import { Link, useSearchParams } from 'react-router';
 import type { ApiProblem } from '../api/client';
 import { fetchOccupancy, keys, useProperties, useUnits } from '../api/queries';
 import { CapacityMeter } from '../components/CapacityMeter';
-import { Badge, EmptyState, Loading, Panel, ProblemNotice, Select, Table, Td, Th } from '../components/ui';
+import { Badge, Button, EmptyState, Loading, Panel, ProblemNotice, Select, Table, Td, Th } from '../components/ui';
+import { downloadCsv } from '../lib/csv';
 import { plural } from '../lib/format';
 import { PageHeader } from '../shell/PageHeader';
 
@@ -36,19 +37,36 @@ export function OccupancyPage() {
         title="Room occupancy"
         summary={summary}
         actions={
-          properties.data && properties.data.length > 1 ? (
-            <Select
-              label="Property"
-              hideLabel
-              value={selected ?? ''}
-              onChange={v => setParams({ property: v })}
-              options={properties.data.map(p => ({ value: p.propertyCode, label: p.propertyName }))}
-            />
-          ) : property ? (
-            <Link to={`/properties/${encodeURIComponent(property.propertyCode)}`} className="lt-link">
-              {property.propertyName}
-            </Link>
-          ) : null
+          <>
+            {properties.data && properties.data.length > 1 ? (
+              <Select
+                label="Property"
+                hideLabel
+                value={selected ?? ''}
+                onChange={v => setParams({ property: v })}
+                options={properties.data.map(p => ({ value: p.propertyCode, label: p.propertyName }))}
+              />
+            ) : property ? (
+              <Link to={`/properties/${encodeURIComponent(property.propertyCode)}`} className="lt-link">
+                {property.propertyName}
+              </Link>
+            ) : null}
+            {loaded && all.length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  downloadCsv(
+                    `lintel-occupancy-${selected ?? 'all'}.csv`,
+                    ['Unit Code', 'Room Code', 'Capacity', 'Occupants', 'Restriction'],
+                    all.map(o => [o.unitCode, o.roomCode, o.capacity, o.occupants, o.restrictionState]),
+                  )
+                }
+              >
+                Export CSV
+              </Button>
+            ) : null}
+          </>
         }
       />
       {error ? <ProblemNotice problem={error} /> : null}

@@ -8,6 +8,7 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } fr
 import { useNarrow } from '../lib/media';
 import { useSession } from '../session/session';
 import { homeFor, navFor, sectionOf } from './nav';
+import { ShellTools } from './ShellTools';
 
 const ROLE_LABEL = { admin: 'Administrator', landlord: 'Landlord', tenant: 'Tenant' } as const;
 
@@ -43,18 +44,18 @@ export function AppShell() {
   }
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col bg-surface">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-8 focus:top-8 focus:z-50 focus:rounded-control focus:bg-surface focus:px-12 focus:py-6">
         Skip to content
       </a>
-      <header className="lt-no-print sticky top-0 z-30 border-b-2 border-brick/65 bg-beam text-on-beam shadow-card">
-        <div className="mx-auto flex h-56 max-w-[1248px] items-stretch gap-16 px-16 lg:gap-24 lg:px-24">
+      <header className="lt-no-print sticky top-0 z-30 border-b-2 border-brick/75 bg-beam text-on-beam shadow-card">
+        <div className="mx-auto flex h-64 max-w-[1280px] items-stretch gap-12 px-16 lg:gap-16 lg:px-24">
           <NavLink to={homeFor(me.user.role)} className="flex shrink-0 items-center rounded-control" aria-label={`${brand.name} home`}>
             <BrandMark />
           </NavLink>
-          <nav aria-label="Sections" className="flex min-w-0 flex-1 items-stretch gap-4 overflow-x-auto">
+          <nav aria-label="Sections" className="flex min-w-0 flex-1 items-stretch gap-2">
             {inMenu && active ? (
-              <span className="relative flex items-center whitespace-nowrap px-10 text-md font-label text-on-beam after:absolute after:inset-x-8 after:bottom-0 after:h-3 after:rounded-control after:bg-brick">
+              <span className="relative flex items-center whitespace-nowrap px-8 text-sm font-label text-on-beam after:absolute after:inset-x-6 after:bottom-0 after:h-3 after:rounded-control after:bg-brick">
                 {active.label}
               </span>
             ) : null}
@@ -64,9 +65,9 @@ export function AppShell() {
                 to={item.to}
                 aria-current={active === item ? 'page' : undefined}
                 className={[
-                  'relative my-8 flex items-center whitespace-nowrap rounded-control px-10 text-md font-label transition-[background-color,color] duration-100',
+                  'relative my-10 flex items-center whitespace-nowrap rounded-control px-8 text-sm font-label transition-[background-color,color] duration-100',
                   active === item
-                    ? 'bg-on-beam/12 text-on-beam after:absolute after:inset-x-8 after:-bottom-8 after:h-3 after:bg-brick'
+                    ? 'bg-on-beam/12 text-on-beam after:absolute after:inset-x-6 after:-bottom-10 after:h-3 after:bg-brick'
                     : 'text-on-beam-2 hover:bg-on-beam/8 hover:text-on-beam',
                 ].join(' ')}
               >
@@ -74,8 +75,9 @@ export function AppShell() {
               </NavLink>
             ))}
           </nav>
+          <ShellTools role={me.user.role} />
           <Menu>
-            <MenuTrigger className="my-auto flex h-36 shrink-0 max-w-[40vw] items-center gap-8 rounded-control border border-on-beam/20 bg-on-beam/10 px-12 text-sm text-on-beam hover:bg-on-beam/16 data-[state=open]:bg-on-beam/20">
+            <MenuTrigger className="my-auto flex h-36 shrink-0 max-w-[180px] items-center gap-8 rounded-control border border-on-beam/20 bg-on-beam/10 px-10 text-sm text-on-beam hover:bg-on-beam/16 data-[state=open]:bg-on-beam/20">
               <span className="truncate">{inMenu ? 'Menu' : me.user.email}</span>
               <svg aria-hidden width="10" height="6" viewBox="0 0 10 6" fill="none">
                 <path d="M1 1l4 4 4-4" stroke="currentColor" strokeWidth="1.5" />
@@ -94,6 +96,13 @@ export function AppShell() {
                 </>
               ) : null}
               <MenuLabel>{ROLE_LABEL[me.user.role]}</MenuLabel>
+              {me.user.role !== 'tenant' ? (
+                <>
+                  <MenuItem onSelect={() => navigate('/billing-runs')}>Billing runs</MenuItem>
+                  <MenuItem onSelect={() => navigate('/admin')}>Users and audit</MenuItem>
+                  <MenuSeparator />
+                </>
+              ) : null}
               <MenuItem onSelect={() => navigate('/account')}>Account</MenuItem>
               <MenuSeparator />
               <MenuItem onSelect={() => void signOut()}>Sign out</MenuItem>
@@ -101,11 +110,17 @@ export function AppShell() {
           </Menu>
         </div>
       </header>
-      <div className="lt-shell-band">
-        <main id="main" tabIndex={-1} className="relative z-10 mx-auto max-w-[1248px] px-16 pb-48 pt-24 outline-none focus:shadow-none lg:px-24 lg:pt-28">
+      <div className="flex-1">
+        <main id="main" tabIndex={-1} className="relative z-10 mx-auto max-w-[1280px] px-20 pb-64 pt-32 outline-none focus:shadow-none lg:px-32 lg:pt-36">
           <Outlet />
         </main>
       </div>
+      <footer className="lt-no-print border-t border-concrete/60 bg-surface">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-12 px-20 py-16 text-xs text-ink-2 lg:px-32">
+          <span>{brand.name}</span>
+          <span>Signed in as {ROLE_LABEL[me.user.role]}</span>
+        </div>
+      </footer>
     </div>
   );
 }

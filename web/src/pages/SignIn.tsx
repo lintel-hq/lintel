@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { api, type ApiProblem } from '../api/client';
 import { BrandMark } from '../components/BrandMark';
 import { Button, ProblemNotice, TextField } from '../components/ui';
@@ -39,7 +39,7 @@ export function SignIn() {
   const lockedUntil = problem?.code === 'ACCOUNT_LOCKED' && problem.retryAfter ? retryClock(problem.retryAfter) : null;
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="lt-auth-backdrop flex min-h-screen flex-col">
       <header className="border-b-2 border-brick/65 bg-beam shadow-card">
         <div className="mx-auto flex h-56 w-full max-w-[1248px] items-center justify-between px-16 lg:px-24">
           <BrandMark />
@@ -83,13 +83,24 @@ export function SignIn() {
                 {lockedUntil ? <p className="text-sm text-ink">You can try again after {lockedUntil}.</p> : null}
                 <TextField label="Email" type="email" autoComplete="username" required error={missing.email || undefined} value={email} onChange={e => setEmail(e.target.value)} />
                 <TextField label="Password" type="password" autoComplete="current-password" required error={missing.password || undefined} value={password} onChange={e => setPassword(e.target.value)} />
-                <div className="pt-8">
+                <div className="flex justify-end">
+                  <Link to="/forgot-password" className="text-sm font-strong text-beam underline underline-offset-2 hover:text-beam-hover">
+                    Forgot password?
+                  </Link>
+                </div>
+                <div className="pt-4">
                   <Button type="submit" variant="primary" className="h-40 w-full" loading={login.isPending} loadingLabel="Signing in">
                     Sign in
                   </Button>
                 </div>
               </Form>
-              <div className="mt-20 rounded-control border border-concrete/80 bg-plaster/70 px-12 py-10 text-xs text-ink-2">
+              <p className="mt-20 text-sm text-ink-2">
+                Need an account?{' '}
+                <Link to="/sign-up" className="font-strong text-beam underline underline-offset-2 hover:text-beam-hover">
+                  Create account
+                </Link>
+              </p>
+              <div className="mt-16 rounded-control border border-concrete/80 bg-plaster/70 px-12 py-10 text-xs text-ink-2">
                 Scoped session access per property grant or active tenant record.
               </div>
             </div>
