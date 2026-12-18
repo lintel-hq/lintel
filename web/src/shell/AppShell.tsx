@@ -44,7 +44,7 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface">
+    <div className="lt-app-backdrop flex min-h-screen flex-col">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-8 focus:top-8 focus:z-50 focus:rounded-control focus:bg-surface focus:px-12 focus:py-6">
         Skip to content
       </a>
@@ -110,13 +110,13 @@ export function AppShell() {
           </Menu>
         </div>
       </header>
-      <div className="flex-1">
-        <main id="main" tabIndex={-1} className="relative z-10 mx-auto max-w-[1280px] px-20 pb-64 pt-32 outline-none focus:shadow-none lg:px-32 lg:pt-36">
+      <div className="flex flex-1 justify-center">
+        <main id="main" tabIndex={-1} className="relative z-10 mx-auto w-full max-w-[1240px] px-20 pb-64 pt-32 outline-none focus:shadow-none lg:px-28 lg:pt-36">
           <Outlet />
         </main>
       </div>
-      <footer className="lt-no-print border-t border-concrete/60 bg-surface">
-        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-12 px-20 py-16 text-xs text-ink-2 lg:px-32">
+      <footer className="lt-no-print border-t border-concrete/60 bg-surface/90">
+        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-12 px-20 py-16 text-xs text-ink-2 lg:px-28">
           <span>{brand.name}</span>
           <span>Signed in as {ROLE_LABEL[me.user.role]}</span>
         </div>

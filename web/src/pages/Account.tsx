@@ -19,9 +19,9 @@ export function AccountPage() {
           : 'No property grants yet'
         : `Own records of tenant ${propertyScope.tenantCode}`;
   return (
-    <>
+    <div className="mx-auto max-w-[720px]">
       <PageHeader title="Account" summary="Your sign-in, what it can see, and your password." />
-      <Panel className="max-w-[720px]">
+      <Panel>
         <dl className="grid grid-cols-1 gap-x-32 text-md md:grid-cols-[max-content_1fr] md:gap-y-12 [&>dd]:mb-12 md:[&>dd]:mb-0 [&>dt]:text-sm md:[&>dt]:text-md">
           <dt className="text-ink-2">Email</dt>
           <dd className="break-all">{user.email}</dd>
@@ -42,6 +42,6 @@ export function AccountPage() {
       <div className="mt-24">
         <PasswordChange />
       </div>
-    </>
+    </div>
   );
 }
