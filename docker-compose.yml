@@ -85,6 +85,13 @@ services:
       SESSION_SECRET: ${LINTEL_SESSION_SECRET:-}
       IP_HASH_SALT: ${LINTEL_IP_HASH_SALT:-}
       EVIDENCE_ROOT: /var/lib/lintel/evidence
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      PASSWORD_RESET_PATH: ${PASSWORD_RESET_PATH:-/forgot-password}
     ports:
       - "127.0.0.1:${LINTEL_PORT:-3000}:3000"
     volumes:
