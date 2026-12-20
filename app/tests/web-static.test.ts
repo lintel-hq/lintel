@@ -37,6 +37,8 @@ describe('ADR0026 production serving of the web bundle', () => {
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('cache-control')).toBe(REVALIDATE_CACHE);
     expect(res.headers.get('content-security-policy')).toBe(CONTENT_SECURITY_POLICY);
+    expect(res.headers.get('content-security-policy')).toContain("img-src 'self' blob:");
+    expect(res.headers.get('content-security-policy')).not.toContain('data:');
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(await res.text()).toBe(INDEX);
   });
