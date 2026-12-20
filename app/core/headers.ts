@@ -4,8 +4,11 @@
 // origin with no unsafe-inline, which is the documented constraint.
 import type { MiddlewareHandler } from 'hono';
 
+// DEF-01: blob: is permitted in img-src only so authenticated evidence images
+// fetched via /v1/evidence and rendered through URL.createObjectURL can preview
+// without exposing private storage or allowing data: or wildcard image sources.
 export const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "font-src 'self'",
+  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' blob:", "font-src 'self'",
   "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
 

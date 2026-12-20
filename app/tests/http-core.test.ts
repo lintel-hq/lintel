@@ -50,6 +50,28 @@ describe('NFR-SEC-006 browser hardening headers', () => {
       await prod.close();
     }
   });
+
+  it('TC-NFR-SEC-006-APP-12 CSP allows blob: exclusively in img-src for authenticated evidence previews without weakening other directives (DEF-01)', async () => {
+    const res = await get(h, '/v1/health');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    const directives = csp.split(';').map(d => d.trim());
+    expect(directives).toEqual([
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self' blob:",
+      "font-src 'self'",
+      "connect-src 'self'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ]);
+    expect(csp).not.toContain('data:');
+    expect(csp).not.toContain('*');
+    expect(csp).not.toContain('unsafe-inline');
+    expect(csp).not.toContain('unsafe-eval');
+  });
 });
 
 describe('NFR-API-002 problem documents and strict bodies', () => {
