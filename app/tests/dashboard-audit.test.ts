@@ -101,7 +101,7 @@ describe('FR-016 property dashboard (GET /v1/dashboard/summary)', () => {
 });
 
 describe('FR-006 admin audit-log read (GET /v1/audit-log)', () => {
-  it('TC-FR-006-APP-08 an admin pages audit rows in creation order with Link and X-Total-Count; entries carry the contract fields only (no session, role or IP fingerprint)', async () => {
+  it('TC-FR-006-APP-08 an admin pages audit rows newest-first (created_at DESC, id DESC) with Link and X-Total-Count; entries carry the contract fields only (no session, role or IP fingerprint)', async () => {
     const res = await get(h, `/v1/audit-log?actorId=${ACTOR}&limit=2`, { Cookie: admin.cookie });
     expect(res.status).toBe(200);
     expect(res.headers.get('x-total-count')).toBe('3');
@@ -110,12 +110,12 @@ describe('FR-006 admin audit-log read (GET /v1/audit-log)', () => {
     const page = (await res.json()) as AuditPage;
     expect([page.page, page.limit, page.total]).toEqual([1, 2, 3]);
     expect(page.items[0]).toEqual({
-      action: 'DB_AUDIT_1', actorType: 'user', actorId: ACTOR, propertyCode: 'PROP-DB-A', targetType: 'tenancy', targetCode: 'TEN-DB-NOW',
-      before: { a: 1 }, after: { a: 2 }, meta: { k: 'v' }, createdAt: '2026-03-01T00:00:00.000Z',
+      action: 'DB_AUDIT_3', actorType: 'user', actorId: ACTOR, propertyCode: 'PROP-DB-A', targetType: 'tenancy', targetCode: 'TEN-DB-NOW',
+      before: { a: 1 }, after: { a: 2 }, meta: { k: 'v' }, createdAt: '2026-03-02T00:00:00.000Z',
     });
-    expect(page.items.map(i => i.action)).toEqual(['DB_AUDIT_1', 'DB_AUDIT_2']);
+    expect(page.items.map(i => i.action)).toEqual(['DB_AUDIT_3', 'DB_AUDIT_2']);
     const two = (await (await get(h, `/v1/audit-log?actorId=${ACTOR}&limit=2&page=2`, { Cookie: admin.cookie })).json()) as AuditPage;
-    expect(two.items.map(i => i.action)).toEqual(['DB_AUDIT_3']);
+    expect(two.items.map(i => i.action)).toEqual(['DB_AUDIT_1']);
     await expectProblem(await get(h, '/v1/audit-log', { Cookie: landlord.cookie }), 403, 'FORBIDDEN_ROLE');
     await expectProblem(await get(h, '/v1/audit-log', { Cookie: tenant.cookie }), 403, 'FORBIDDEN_ROLE');
   });
@@ -124,8 +124,8 @@ describe('FR-006 admin audit-log read (GET /v1/audit-log)', () => {
     const actions = async (query: string) => ((await (await get(h, `/v1/audit-log?actorId=${ACTOR}&${query}`, { Cookie: admin.cookie })).json()) as AuditPage).items.map(i => i.action);
     expect(await actions('from=2026-03-01T12:00:00Z&to=2026-03-02T00:00:00Z')).toEqual(['DB_AUDIT_2']);
     // 2026-03-01T20:00:00+08:00 is 12:00Z: the same instant, so inclusive.
-    expect(await actions(`from=${encodeURIComponent('2026-03-01T20:00:00+08:00')}`)).toEqual(['DB_AUDIT_2', 'DB_AUDIT_3']);
-    expect(await actions(`to=${encodeURIComponent('2026-03-01T20:00:00.001+08:00')}`)).toEqual(['DB_AUDIT_1', 'DB_AUDIT_2']);
+    expect(await actions(`from=${encodeURIComponent('2026-03-01T20:00:00+08:00')}`)).toEqual(['DB_AUDIT_3', 'DB_AUDIT_2']);
+    expect(await actions(`to=${encodeURIComponent('2026-03-01T20:00:00.001+08:00')}`)).toEqual(['DB_AUDIT_2', 'DB_AUDIT_1']);
     expect(await actions('from=2026-03-01T12:00:00Z&to=2026-03-01T12:00:00Z')).toEqual([]);
     const late = await expectProblem(await get(h, '/v1/audit-log?from=2026-03-02T00:00:00Z&to=2026-03-01T00:00:00Z', { Cookie: admin.cookie }), 400, 'INVALID_INPUT');
     expect(late.details).toEqual([{ path: 'to', message: 'Must not be earlier than from' }]);
@@ -141,5 +141,29 @@ describe('FR-006 admin audit-log read (GET /v1/audit-log)', () => {
     expect(all.total).toBe(total);
     const assign = all.items.find(i => i.action === 'ASSIGN' && i.targetCode === t.id);
     expect(assign).toMatchObject({ actorType: 'system', actorId: null, propertyCode: 'PROP-DB-A', targetType: 'tenancy', before: null, after: null, meta: {} });
+  });
+
+  it('TC-FR-006-APP-11 (DEF-07) newest-first ordering breaks equal-timestamp ties by id DESC with stable pagination across pages', async () => {
+    const tieActor = randomUUID();
+    // Insert 5 rows: 1 older, 3 sharing the exact same created_at instant, and 1 newer.
+    const fixtures: [string, string][] = [
+      ['TIE_OLD', '2026-04-01T00:00:00Z'],
+      ['TIE_A', '2026-04-02T12:00:00Z'],
+      ['TIE_B', '2026-04-02T12:00:00Z'],
+      ['TIE_C', '2026-04-02T12:00:00Z'],
+      ['TIE_NEW', '2026-04-03T00:00:00Z'],
+    ];
+    for (const [action, at] of fixtures) {
+      await q(`INSERT INTO audit_log(created_at,actor_type,actor_id,actor_role,session_id,action,target_type,target_id,property_id,ip_hash,meta)
+        SELECT $1::timestamptz,'user',$2,'admin',gen_random_uuid(),$3,'tenancy','TEN-DB-NOW',property_id,'synthetic-ip-hash','{}'
+        FROM property WHERE property_code='PROP-DB-A'`, [at, tieActor, action]);
+    }
+    const p1 = (await (await get(h, `/v1/audit-log?actorId=${tieActor}&limit=2&page=1`, { Cookie: admin.cookie })).json()) as AuditPage;
+    const p2 = (await (await get(h, `/v1/audit-log?actorId=${tieActor}&limit=2&page=2`, { Cookie: admin.cookie })).json()) as AuditPage;
+    const p3 = (await (await get(h, `/v1/audit-log?actorId=${tieActor}&limit=2&page=3`, { Cookie: admin.cookie })).json()) as AuditPage;
+    expect([p1.total, p2.total, p3.total]).toEqual([5, 5, 5]);
+    expect(p1.items.map(i => i.action)).toEqual(['TIE_NEW', 'TIE_C']);
+    expect(p2.items.map(i => i.action)).toEqual(['TIE_B', 'TIE_A']);
+    expect(p3.items.map(i => i.action)).toEqual(['TIE_OLD']);
   });
 });

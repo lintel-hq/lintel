@@ -1,7 +1,7 @@
 // Admin audit-log read (GET /v1/audit-log; FR-006, FR-008; BR-AUTH-15,
 // NFR-SEC-007; security-privacy.md: audit reads are admin-only; contract
-// AuditQuery). Rows page in creation order (created_at, id) with Link and
-// X-Total-Count. The stored before/after snapshots and meta are returned as
+// AuditQuery). Rows page in reverse chronological order (created_at DESC,
+// id DESC) with Link and X-Total-Count. The stored before/after snapshots and
 // written: the writer already redacted them (core/audit.ts), and the session
 // id, actor role and IP fingerprint are not part of AuditEntry.
 //
@@ -42,7 +42,7 @@ export function mountAuditLogRoutes(app: Hono<Env>, deps: Deps): void {
     const rows = await db.execute<Row>(sql`
       SELECT a.action, a.actor_type, a.actor_id, p.property_code, a.target_type, a.target_id, a.before_row, a.after_row, a.meta,
              ${ISO(sql`a.created_at`)} AS created_at
-      ${from} WHERE ${where} ORDER BY a.created_at, a.id LIMIT ${q.limit} OFFSET ${(q.page - 1) * q.limit}`);
+      ${from} WHERE ${where} ORDER BY a.created_at DESC, a.id DESC LIMIT ${q.limit} OFFSET ${(q.page - 1) * q.limit}`);
     const total = Number((await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n ${from} WHERE ${where}`)).rows[0].n);
     const items = rows.rows.map(r => ({
       action: r.action, actorType: r.actor_type, actorId: r.actor_id, propertyCode: r.property_code, targetType: r.target_type, targetCode: r.target_id,
