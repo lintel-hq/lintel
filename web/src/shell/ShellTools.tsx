@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useBills, useTenancies } from '../api/queries';
-import type { Role } from '../api/types';
+import { api, type ApiProblem } from '../api/client';
+import { allPages, LIMIT, useBills, useTenancies } from '../api/queries';
+import type { Role, Schemas } from '../api/types';
 import { Dialog, DialogContent, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, TextField } from '../components/ui';
 
 interface QuickDestination {
@@ -34,6 +36,11 @@ const TENANT_PAGES: QuickDestination[] = [
 function StaffSearchResults({ role, query, onSelect }: { role: Role; query: string; onSelect: (to: string) => void }) {
   const bills = useBills('all', undefined);
   const stays = useTenancies('all', undefined);
+  const users = useQuery<Schemas['User'][], ApiProblem>({
+    queryKey: ['admin-users'],
+    queryFn: () => allPages<Schemas['User']>(page => api.get('/v1/auth/users', 'UserPage', { page, limit: LIMIT })),
+    enabled: role === 'admin',
+  });
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -50,8 +57,15 @@ function StaffSearchResults({ role, query, onSelect }: { role: Role; query: stri
       .slice(0, 4)
       .map(s => ({ label: `${s.tenantName} (${s.tenancyCode})`, detail: `Stay, ${s.status}`, to: `/stays/${encodeURIComponent(s.tenancyCode)}` }));
 
-    return [...billHits, ...stayHits, ...pages].slice(0, 10);
-  }, [query, bills.data, stays.data]);
+    const userHits: QuickDestination[] = role === 'admin'
+      ? (users.data ?? [])
+          .filter(u => u.email.toLowerCase().includes(q) || (u.tenantCode ?? '').toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
+          .slice(0, 4)
+          .map(u => ({ label: u.email, detail: `User, ${u.role}, ${u.status}`, to: `/admin?q=${encodeURIComponent(u.email)}` }))
+      : [];
+
+    return [...billHits, ...stayHits, ...userHits, ...pages].slice(0, 10);
+  }, [role, query, bills.data, stays.data, users.data]);
 
   return <SearchList results={results} onSelect={onSelect} />;
 }

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import { api, newIdempotencyKey, type ApiProblem } from '../api/client';
+import { allPages, LIMIT } from '../api/queries';
 import type { Schemas } from '../api/types';
 import { Button, Dialog, DialogContent, EmptyState, Form, Loading, Panel, ProblemNotice, Select, TabBody, Table, TabList, Tabs, Td, TextField, Th, Tr, useToasts } from '../components/ui';
 import { formatDateTime } from '../lib/format';
@@ -106,8 +108,21 @@ function GrantsDialog({ user, open, onOpenChange }: { user: UserRow | null; open
 
 export function AdminAccessPage() {
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<'users' | 'audit'>('users');
   const [userPage, setUserPage] = useState(1);
+  const [userSearch, setUserSearch] = useState(() => searchParams.get('q') ?? '');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | Role>('all');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'disabled'>('all');
+
+  const queryParam = searchParams.get('q');
+  useEffect(() => {
+    if (queryParam !== null) {
+      setUserSearch(queryParam);
+      setUserPage(1);
+      setTab('users');
+    }
+  }, [queryParam]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [email, setEmail] = useState('');
@@ -132,9 +147,9 @@ export function AdminAccessPage() {
   const [auditTo, setAuditTo] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
 
-  const usersQuery = useQuery<Schemas['UserPage'], ApiProblem>({
-    queryKey: ['admin-users', userPage],
-    queryFn: () => api.get('/v1/auth/users', 'UserPage', { page: userPage, limit: 20 }),
+  const usersQuery = useQuery<UserRow[], ApiProblem>({
+    queryKey: ['admin-users'],
+    queryFn: () => allPages<UserRow>(page => api.get('/v1/auth/users', 'UserPage', { page, limit: LIMIT })),
   });
 
   const auditQuery = useQuery<Schemas['AuditEntryPage'], ApiProblem>({
@@ -180,8 +195,38 @@ export function AdminAccessPage() {
     },
   });
 
-  const users = usersQuery.data?.items ?? [];
-  const totalUsers = usersQuery.data?.total ?? 0;
+  const allUsers = usersQuery.data ?? [];
+  const hasUserFilter = Boolean(userSearch.trim()) || userRoleFilter !== 'all' || userStatusFilter !== 'all';
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return allUsers.filter(u => {
+      if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+      if (userStatusFilter !== 'all' && u.status !== userStatusFilter) return false;
+      if (!q) return true;
+      return (
+        u.email.toLowerCase().includes(q) ||
+        (u.tenantCode ?? '').toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q)
+      );
+    });
+  }, [allUsers, userSearch, userRoleFilter, userStatusFilter]);
+  const totalUsers = filteredUsers.length;
+  const totalUserPages = Math.max(1, Math.ceil(totalUsers / 20));
+  const safeUserPage = Math.min(userPage, totalUserPages);
+  const users = filteredUsers.slice((safeUserPage - 1) * 20, safeUserPage * 20);
+
+  function clearUserFilters() {
+    setUserSearch('');
+    setUserRoleFilter('all');
+    setUserStatusFilter('all');
+    setUserPage(1);
+    if (searchParams.has('q')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('q');
+      setSearchParams(next, { replace: true });
+    }
+  }
 
   const auditItems = auditQuery.data?.items ?? [];
   const totalAudit = auditQuery.data?.total ?? 0;
@@ -270,12 +315,64 @@ export function AdminAccessPage() {
         />
 
         <TabBody value="users">
+          <div className="mb-16 grid grid-cols-1 gap-12 md:grid-cols-3">
+            <TextField
+              label="Search users"
+              placeholder="Email, tenant code or ID"
+              value={userSearch}
+              onChange={e => {
+                setUserSearch(e.target.value);
+                setUserPage(1);
+              }}
+            />
+            <Select
+              label="Role"
+              value={userRoleFilter}
+              options={[
+                { value: 'all', label: 'All roles' },
+                { value: 'admin', label: 'Administrator' },
+                { value: 'landlord', label: 'Landlord' },
+                { value: 'tenant', label: 'Tenant' },
+              ]}
+              onChange={v => {
+                setUserRoleFilter(v as 'all' | Role);
+                setUserPage(1);
+              }}
+              fullWidth
+            />
+            <Select
+              label="Status"
+              value={userStatusFilter}
+              options={[
+                { value: 'all', label: 'All statuses' },
+                { value: 'active', label: 'Active' },
+                { value: 'disabled', label: 'Disabled' },
+              ]}
+              onChange={v => {
+                setUserStatusFilter(v as 'all' | 'active' | 'disabled');
+                setUserPage(1);
+              }}
+              fullWidth
+            />
+          </div>
           {usersQuery.error ? <ProblemNotice problem={usersQuery.error} /> : null}
           {usersQuery.isPending ? <Loading label="Loading users" /> : null}
           {usersQuery.data ? (
-            <Panel title={`Accounts (${totalUsers})`} flush>
+            <Panel title={hasUserFilter ? `Accounts (${filteredUsers.length} of ${allUsers.length})` : `Accounts (${allUsers.length})`} flush>
               {users.length === 0 ? (
-                <EmptyState title="No accounts found" body="Provisioned accounts appear here." />
+                hasUserFilter ? (
+                  <EmptyState
+                    title="No matching accounts"
+                    body="No accounts match the current search and filters."
+                    action={
+                      <Button type="button" variant="secondary" onClick={clearUserFilters}>
+                        Clear filters
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <EmptyState title="No accounts found" body="Provisioned accounts appear here." />
+                )
               ) : (
                 <>
                   <Table caption="Provisioned accounts">
@@ -325,12 +422,14 @@ export function AdminAccessPage() {
                   </Table>
                   {totalUsers > 20 ? (
                     <div className="flex items-center justify-between border-t border-concrete/60 px-20 py-12 text-sm">
-                      <span className="text-ink-2">Page {userPage}</span>
+                      <span className="text-ink-2">
+                        Page {safeUserPage} of {totalUserPages}
+                      </span>
                       <div className="flex gap-8">
-                        <Button type="button" variant="secondary" disabled={userPage <= 1} onClick={() => setUserPage(p => Math.max(1, p - 1))}>
+                        <Button type="button" variant="secondary" disabled={safeUserPage <= 1} onClick={() => setUserPage(p => Math.max(1, p - 1))}>
                           Previous
                         </Button>
-                        <Button type="button" variant="secondary" disabled={userPage * 20 >= totalUsers} onClick={() => setUserPage(p => p + 1)}>
+                        <Button type="button" variant="secondary" disabled={safeUserPage >= totalUserPages} onClick={() => setUserPage(p => p + 1)}>
                           Next
                         </Button>
                       </div>
@@ -463,6 +562,16 @@ export function AdminAccessPage() {
         {editUser ? (
           <DialogContent title={`Manage ${editUser.email}`} description="Update role, link a tenant code or activate/disable sign-in.">
             <Form onSubmit={submitEdit} className="flex flex-col gap-14" noValidate>
+              <dl className="grid grid-cols-1 gap-8 rounded-control border border-concrete/70 bg-plaster/45 p-12 text-xs">
+                <div>
+                  <dt className="text-ink-2">User ID</dt>
+                  <dd className="break-all font-strong text-ink">{editUser.id}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-2">Created</dt>
+                  <dd className="font-strong text-ink">{formatDateTime(editUser.createdAt)}</dd>
+                </div>
+              </dl>
               {patchUser.error ? <ProblemNotice problem={patchUser.error} /> : null}
               {editError ? <p role="alert" className="text-sm font-strong text-danger">{editError}</p> : null}
               <Select

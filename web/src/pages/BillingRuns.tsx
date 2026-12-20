@@ -55,16 +55,25 @@ export function BillingRunsPage() {
     },
   });
 
-  const postRun = useMutation<Schemas['MutationResult'], ApiProblem, { cycleCode: string }>({
-    mutationFn: body => api.post('/v1/billing/runs', 'MutationResult', body, runKey.current),
-    onSuccess: async (_res, vars) => {
+  const postRun = useMutation<{ data: Schemas['MutationResult']; status: number }, ApiProblem, { cycleCode: string }>({
+    mutationFn: body => api.postWithStatus('/v1/billing/runs', 'MutationResult', body, runKey.current),
+    onSuccess: async ({ status }, vars) => {
       runKey.current = newIdempotencyKey();
+      const existing = cycles.find(c => c.cycleCode === vars.cycleCode);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['billing-cycles'] }),
         qc.invalidateQueries({ queryKey: ['bills'] }),
         qc.invalidateQueries({ queryKey: ['dashboard'] }),
       ]);
-      useToasts.getState().push(`Billing run ${vars.cycleCode} posted.`);
+      if (status === 200) {
+        useToasts.getState().push(
+          existing?.reversedAt
+            ? `Billing run ${vars.cycleCode} was already reversed; no new bills were created.`
+            : `Billing run ${vars.cycleCode} was already posted; no new bills were created.`,
+        );
+      } else {
+        useToasts.getState().push(`Billing run ${vars.cycleCode} posted.`);
+      }
       setCycleCode('');
       setRunOpen(false);
     },
@@ -87,6 +96,7 @@ export function BillingRunsPage() {
   });
 
   const cycles = cyclesQuery.data?.items ?? [];
+  const typedCycle = cycles.find(c => c.cycleCode === cycleCode.trim());
 
   function submitCreateCycle(event: FormEvent) {
     event.preventDefault();
@@ -300,6 +310,11 @@ export function BillingRunsPage() {
               {postRun.error ? <ProblemNotice problem={postRun.error} /> : null}
               {error ? <p role="alert" className="text-sm font-strong text-danger">{error}</p> : null}
               <TextField label="Cycle code" placeholder="e.g. CYC-2026-10" required value={cycleCode} onChange={e => setCycleCode(e.target.value)} />
+              {typedCycle?.reversedAt ? (
+                <p className="text-xs text-ink-2">This cycle has been reversed; submitting again will not create duplicate bills.</p>
+              ) : typedCycle?.status === 'posted' ? (
+                <p className="text-xs text-ink-2">This cycle is already posted; submitting again will not create duplicate bills.</p>
+              ) : null}
               <div className="flex justify-end gap-8 pt-8">
                 <Button type="button" variant="secondary" onClick={() => setRunOpen(false)}>Cancel</Button>
                 <Button type="submit" variant="primary" loading={postRun.isPending} loadingLabel="Posting run">Post billing run</Button>
