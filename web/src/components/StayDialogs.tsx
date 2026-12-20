@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 import { api, newIdempotencyKey, type ApiProblem } from '../api/client';
+import { ledgerKeys } from '../api/queries';
 import type { Schemas } from '../api/types';
 import { Button, Checkbox, Dialog, DialogContent, Form, ProblemNotice, Select, TextField, useToasts } from './ui';
 
@@ -43,6 +44,7 @@ export function AssignStayDialog({ open, onOpenChange }: { open: boolean; onOpen
       tenantKeyRef.current = newIdempotencyKey();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['tenancies'] }),
+        qc.invalidateQueries({ queryKey: ['inspections'] }),
         qc.invalidateQueries({ queryKey: ['occupancy'] }),
         qc.invalidateQueries({ queryKey: ['dashboard'] }),
       ]);
@@ -166,7 +168,11 @@ export function TransferStayDialog({ tenancyCode, tenantName, open, onOpenChange
       keyRef.current = newIdempotencyKey();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['tenancies'] }),
-        qc.invalidateQueries({ queryKey: ['tenancy', tenancyCode] }),
+        qc.invalidateQueries({ queryKey: ledgerKeys.tenancy(tenancyCode) }),
+        qc.invalidateQueries({ queryKey: ledgerKeys.stayBills(tenancyCode) }),
+        qc.invalidateQueries({ queryKey: ledgerKeys.deposits(tenancyCode) }),
+        qc.invalidateQueries({ queryKey: ['bills'] }),
+        qc.invalidateQueries({ queryKey: ['inspections'] }),
         qc.invalidateQueries({ queryKey: ['occupancy'] }),
         qc.invalidateQueries({ queryKey: ['dashboard'] }),
       ]);
@@ -247,8 +253,11 @@ export function CloseStayDialog({ tenancyCode, tenantName, open, onOpenChange }:
       keyRef.current = newIdempotencyKey();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['tenancies'] }),
-        qc.invalidateQueries({ queryKey: ['tenancy', tenancyCode] }),
+        qc.invalidateQueries({ queryKey: ledgerKeys.tenancy(tenancyCode) }),
+        qc.invalidateQueries({ queryKey: ledgerKeys.stayBills(tenancyCode) }),
+        qc.invalidateQueries({ queryKey: ledgerKeys.deposits(tenancyCode) }),
         qc.invalidateQueries({ queryKey: ['bills'] }),
+        qc.invalidateQueries({ queryKey: ['inspections'] }),
         qc.invalidateQueries({ queryKey: ['occupancy'] }),
         qc.invalidateQueries({ queryKey: ['dashboard'] }),
       ]);

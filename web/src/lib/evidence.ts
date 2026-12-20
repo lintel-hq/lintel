@@ -20,3 +20,20 @@ export async function evidencePayload(file: File, propertyCode: string): Promise
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
   return { propertyCode, mediaType: file.type, contentBase64: btoa(binary) };
 }
+
+const EVIDENCE_EXTENSIONS: Record<Schemas['EvidenceObject']['mediaType'], string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+export function evidenceToBlob(evidence: Pick<Schemas['EvidenceObject'], 'mediaType' | 'contentBase64'>): Blob {
+  const binary = atob(evidence.contentBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: evidence.mediaType });
+}
+
+export function evidenceFilename(evidenceRef: string, mediaType: Schemas['EvidenceObject']['mediaType']): string {
+  return `${evidenceRef}.${EVIDENCE_EXTENSIONS[mediaType]}`;
+}

@@ -4,8 +4,8 @@ import { withCsrfRetry } from './csrf';
 import { allPages, LIMIT } from './queries';
 import type { DamageReport, MutationResult, Schemas } from './types';
 
-export function useReportContext() {
-  return useQuery({ queryKey: ['report-context'], queryFn: () => api.get('/v1/report-context', 'ReportContext') });
+export function useReportContext(enabled = true) {
+  return useQuery({ queryKey: ['report-context'], queryFn: () => api.get('/v1/report-context', 'ReportContext'), enabled, retry: false });
 }
 export function useDamageReports() {
   return useQuery({ queryKey: ['damage-reports', 'list'], queryFn: () => allPages<DamageReport>(page => api.get('/v1/damage-reports', 'DamageReportPage', { page, limit: LIMIT })) });
@@ -38,5 +38,15 @@ export function useStaffDamageWrite(code: string) {
 export function useUploadEvidence() {
   return useMutation<MutationResult, ApiProblem, { body: Schemas['EvidenceUpload']; key: string }>({
     mutationFn: ({ body, key }) => withCsrfRetry(() => api.post('/v1/evidence', 'MutationResult', body, key)),
+  });
+}
+
+export function useEvidence(evidenceRef: string) {
+  return useQuery<Schemas['EvidenceObject'], ApiProblem>({
+    queryKey: ['evidence', evidenceRef],
+    queryFn: () => api.get(`/v1/evidence/${encodeURIComponent(evidenceRef)}`, 'EvidenceObject'),
+    enabled: !!evidenceRef,
+    retry: false,
+    staleTime: Infinity,
   });
 }

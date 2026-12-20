@@ -1,10 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { newIdempotencyKey } from '../api/client';
-import { useDamageReport, useRepairs, useStaffDamageWrite, type StaffWrite } from '../api/damage-reports';
+import { useDamageReport, useEvidence, useRepairs, useStaffDamageWrite, type StaffWrite } from '../api/damage-reports';
 import type { DamageReport, Schemas } from '../api/types';
-import { Button, Dialog, DialogContent, DialogActions, Form, Panel, ProblemNotice, QueryState, TextField, TextArea, Select, Money, useToasts } from '../components/ui';
+import { Button, Dialog, DialogContent, DialogActions, Form, Loading, Panel, ProblemNotice, QueryState, TextField, TextArea, Select, Money, useToasts } from '../components/ui';
 import { repairPayload, transitionsFor } from '../lib/damage-reports';
+import { evidenceFilename, evidenceToBlob } from '../lib/evidence';
 import { PUBLIC_CODE, REPORT_STATUS } from '../lib/care';
 import { formatDayOf, parsePesos } from '../lib/format';
 import { PageHeader } from '../shell/PageHeader';
@@ -71,6 +72,89 @@ function ActionForm({report, action, completed, close, setBusy}: {report: Damage
     </Form>
   </DialogContent>;
 }
+function EvidenceCard({ evidenceRef, reportCode }: { evidenceRef: string; reportCode: string }) {
+  const evidence = useEvidence(evidenceRef);
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [imgError, setImgError] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const data = evidence.data;
+
+  useEffect(() => {
+    if (!data) {
+      setObjectUrl(null);
+      return;
+    }
+    setImgError(false);
+    const url = URL.createObjectURL(evidenceToBlob(data));
+    setObjectUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [data]);
+
+  const alt = `Evidence photo ${evidenceRef} for ${reportCode}`;
+
+  return (
+    <div className="flex flex-col gap-10 rounded-control border border-concrete/70 p-12">
+      {evidence.isPending ? <Loading label={`Loading evidence ${evidenceRef}`} /> : null}
+      {evidence.error ? (
+        <div className="flex flex-col gap-8">
+          <ProblemNotice problem={evidence.error} />
+          <p className="break-all text-xs text-ink-2">{evidenceRef}</p>
+        </div>
+      ) : null}
+      {data && objectUrl ? (
+        <>
+          {imgError ? (
+            <p className="rounded-control border border-concrete/70 bg-plaster p-12 text-sm text-ink-2">
+              Preview unavailable; download the image to inspect it.
+            </p>
+          ) : (
+            <img
+              src={objectUrl}
+              alt={alt}
+              onError={() => setImgError(true)}
+              className="max-h-[240px] w-full rounded-control border border-concrete/70 bg-plaster object-contain"
+            />
+          )}
+          <p className="break-all text-xs text-ink-2">{evidenceRef}</p>
+          <div className="flex flex-wrap items-center gap-12">
+            {!imgError ? (
+              <Button type="button" variant="secondary" onClick={() => setPreviewOpen(true)}>
+                View full size
+              </Button>
+            ) : null}
+            <a href={objectUrl} download={evidenceFilename(evidenceRef, data.mediaType)} className="lt-link text-sm">
+              Download
+            </a>
+          </div>
+          <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+            {previewOpen ? (
+              <DialogContent title={`Evidence ${evidenceRef}`} description={`Supporting photo for ${reportCode}.`}>
+                <div className="flex flex-col gap-12">
+                  <img
+                    src={objectUrl}
+                    alt={alt}
+                    className="max-h-[70vh] w-full rounded-control border border-concrete/70 bg-plaster object-contain"
+                  />
+                  <DialogActions>
+                    <a href={objectUrl} download={evidenceFilename(evidenceRef, data.mediaType)} className="lt-link text-sm self-center">
+                      Download
+                    </a>
+                    <Button type="button" variant="secondary" onClick={() => setPreviewOpen(false)}>
+                      Close
+                    </Button>
+                  </DialogActions>
+                </div>
+              </DialogContent>
+            ) : null}
+          </Dialog>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export function DamageReportDetailPage(){
   const {reportCode=''}=useParams(); const report=useDamageReport(reportCode); const repairs=useRepairs(reportCode); const [action,setAction]=useState<Action|null>(null);
   const [busy,setBusy]=useState(false);
@@ -78,6 +162,7 @@ export function DamageReportDetailPage(){
   return <><PageHeader title="Damage report" crumbs={[{to:'/damage-reports',label:'Damage reports'}]} summary={reportCode}/><QueryState query={report} label="Loading damage report"/>
     {r&&!report.error?<>
       <Panel title="Report details"><p className="font-strong">{REPORT_STATUS[r.status]}</p><p className="break-words">{r.description}</p><p>Classification: {classifications.find(c=>c.value===r.classification)?.label}</p><p>Reported: {formatDayOf(r.reportedAt)}</p><p>Space: <Link className="lt-link" to={`/units/${encodeURIComponent(r.unitCode)}`}>{r.unitCode}</Link> {r.roomCode} {r.spaceCode}</p>{r.resolutionNote?<p>Resolution: {r.resolutionNote}</p>:null}<div className="mt-12 flex flex-wrap gap-8">{r.status==='REPORTED'?<Button variant="primary" onClick={()=>setAction('verify')}>Verify damage</Button>:null}{r.status==='FOR_REPAIR'?<Button variant="primary" onClick={()=>setAction('repairs')}>Record repair</Button>:null}{repairs.data&&!repairs.error?transitionsFor(r.status,completed).map(a=><Button key={a} onClick={()=>setAction(a)}>{labels[a]}</Button>):null}</div></Panel>
+      <Panel title="Supporting evidence" className="mt-16">{r.attachmentRefs.length?<div className="grid grid-cols-1 gap-16 md:grid-cols-2">{r.attachmentRefs.map(ref=><EvidenceCard key={ref} evidenceRef={ref} reportCode={r.reportCode}/>)}</div>:<p className="text-sm text-ink-2">No evidence attached.</p>}</Panel>
       <Panel title="Repair history" className="mt-16"><QueryState query={repairs} label="Loading repairs"/>{repairs.data&&!repairs.error?(repairs.data.length?<ul className="divide-y divide-concrete">{repairs.data.map((x,i)=><li key={`${x.createdAt}-${i}`} className="py-12 break-words"><p>{x.action}</p><Money centavos={x.costCentavos}/><p>{x.repairedAt?formatDayOf(x.repairedAt):'Pending'}</p></li>)}</ul>:<p>No repairs recorded.</p>):null}</Panel>
       <Dialog open={action!==null} onOpenChange={v=>{if(!v&&!busy)setAction(null);}}>{action?<ActionForm key={action} report={r} action={action} completed={completed} close={()=>setAction(null)} setBusy={setBusy}/>:null}</Dialog>
     </>:null}</>;

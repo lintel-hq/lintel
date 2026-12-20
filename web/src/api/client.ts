@@ -69,12 +69,12 @@ async function toProblem(res: Response): Promise<ApiProblem> {
   return new ApiProblem(res.status, 'INTERNAL', `The server answered ${res.status} without a problem document.`, { retryAfter });
 }
 
-export async function request<N extends SchemaName>(
+async function requestWithMeta<N extends SchemaName>(
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   response: N | null,
   options: RequestOptions = {},
-): Promise<Schemas[N]> {
+): Promise<{ data: Schemas[N]; status: number }> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
@@ -97,7 +97,7 @@ export async function request<N extends SchemaName>(
     if (problem.code === 'SESSION_INVALID') onSessionInvalid?.();
     throw problem;
   }
-  if (response === null || res.status === 204) return undefined as unknown as Schemas[N];
+  if (response === null || res.status === 204) return { data: undefined as unknown as Schemas[N], status: res.status };
 
   const json: unknown = await res.json();
   const schema = schemas[response];
@@ -105,13 +105,25 @@ export async function request<N extends SchemaName>(
   if (!parsed.success) {
     throw new ApiProblem(res.status, 'CONTRACT', `The ${response} response did not match the API contract.`);
   }
-  return parsed.data as Schemas[N];
+  return { data: parsed.data as Schemas[N], status: res.status };
+}
+
+export async function request<N extends SchemaName>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  response: N | null,
+  options: RequestOptions = {},
+): Promise<Schemas[N]> {
+  const { data } = await requestWithMeta(method, path, response, options);
+  return data;
 }
 
 export const api = {
   get: <N extends SchemaName>(path: string, response: N, query?: Query) => request('GET', path, response, { query }),
   post: <N extends SchemaName>(path: string, response: N | null, body?: unknown, idempotencyKey?: string) =>
     request('POST', path, response, { body, idempotencyKey }),
+  postWithStatus: <N extends SchemaName>(path: string, response: N | null, body?: unknown, idempotencyKey?: string) =>
+    requestWithMeta('POST', path, response, { body, idempotencyKey }),
   patch: <N extends SchemaName>(path: string, response: N | null, body?: unknown, idempotencyKey?: string) =>
     request('PATCH', path, response, { body, idempotencyKey }),
   delete: <N extends SchemaName>(path: string, response: N | null, idempotencyKey?: string) =>

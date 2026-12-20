@@ -42,4 +42,11 @@ describe('request', () => {
     const getInit = ((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as unknown as [string, RequestInit])[1];
     expect((getInit.headers as Record<string, string>)['X-CSRF-Token']).toBeUndefined();
   });
+  it('returns the HTTP status alongside parsed data from postWithStatus', async () => {
+    vi.stubGlobal('fetch', reply(200, { resultId: 'CYC-2026-10', resource: 'billing_cycle', code: 'POSTED' }));
+    await expect(api.postWithStatus('/v1/billing/runs', 'MutationResult', { cycleCode: 'CYC-2026-10' }, 'key-2')).resolves.toEqual({
+      data: { resultId: 'CYC-2026-10', resource: 'billing_cycle', code: 'POSTED' },
+      status: 200,
+    });
+  });
 });
